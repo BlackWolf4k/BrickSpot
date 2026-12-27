@@ -48,7 +48,8 @@ struct CameraSide: View {
     }
 }
 
-/// The live picture as large as it fits, with the lights on it. A double-click reports a piece that was missed, or a light that is wrong.
+/// The live picture as large as it fits, with the lights on it. Double-clicks tell the search how it did: on a light that it is right, and on
+/// any other piece that it was missed. A light that is wrong has a menu to say so.
 private struct TablePicture: View {
     let spotter: Spotter
 
@@ -59,10 +60,12 @@ private struct TablePicture: View {
                 if let feed = spotter.feed {
                     LivePreview(layer: feed.layer, turns: spotter.turns)
                     LightsView(lights: spotter.lights, picture: turned, isSearching: spotter.phase.isSearching)
+                    ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
+                        guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
+                        return [ClickCatcher.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, ClickCatcher.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
+                    }
                 }
             }
-            .contentShape(.rect)
-            .onTapGesture(count: 2) { spotter.report(at: turned.share(at: $0)) }
             .overlay { if let note = spotter.note { NoteBubble(note: note, place: turned.point(at: note.place), room: room.size) { spotter.withdrawReport() }.id(note).transition(.scale(scale: 0.8).combined(with: .opacity)) } }
             .animation(.bouncy(duration: 0.3), value: spotter.note)
         }
@@ -82,7 +85,11 @@ private struct NoteBubble: View {
     var body: some View {
         let isAbove = place.y > 90
         HStack(spacing: 10) {
-            Label(note.kind == .missed ? "Noted as missed" : "Noted as wrong", systemImage: note.kind == .missed ? "flag.fill" : "xmark")
+            switch note.kind {
+            case .missed: Label("Noted as missed", systemImage: "flag.fill")
+            case .wrong: Label("Noted as wrong", systemImage: "xmark")
+            default: Label("Noted as right", systemImage: "checkmark")
+            }
             Button("Undo", action: withdraw).buttonStyle(.link).foregroundStyle(Theme.highlight)
         }
         .fontWeight(.medium)
@@ -230,7 +237,7 @@ private struct SearchStatus: View {
             note("eye", "Not in sight. It may be hidden under other pieces or outside the picture. Spread the pieces a little, and the search starts again.")
         }
         if spotter.isKnown, left > 0 {
-            Text(lit.isEmpty ? "Can you see it? Double-click it, and BrickSpot notes what it missed." : "Double-click a light that is wrong, or a piece that was missed.")
+            Text(lit.isEmpty ? "Can you see it? Double-click it, and BrickSpot notes what it missed." : "Double-click a light if it is right, or right-click it if it is wrong. Double-click any brick that was missed.")
                 .font(.callout)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

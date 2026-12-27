@@ -3,10 +3,10 @@ import ImageIO
 import PieceFinder
 import UniformTypeIdentifiers
 
-/// What the user says about the search: a piece it missed, a light in the wrong place, or, by picking a piece up, that it was right.
+/// What the user says about the search: that a light is right or wrong, that a piece was missed, or, by picking it up, that it was found.
 nonisolated struct Report: Codable, Sendable {
     enum Kind: String, Codable {
-        case missed, wrong, taken
+        case right, wrong, missed, taken
         /// The report before it, about the same place, was a slip.
         case withdrawn
     }

@@ -38,8 +38,8 @@ final class Spotter {
         let outline: [SIMD2<Float>], middle: SIMD2<Float>
         /// Elements that look the same the way it lies.
         let rivals: [Int]
-        /// The search missed it, but the user pointed it out.
-        let isPointedOut: Bool
+        /// Whether the search was sure of it; nothing if it missed the piece and the user pointed it out.
+        let wasSure: Bool?
         var state = State.lit
 
         /// Whether somebody who points there means this light. `proportion` is the width of the picture for a height of 1.
@@ -380,14 +380,14 @@ final class Spotter {
     }
 
     /// Where a piece lies or may lie, in shares of the picture.
-    private struct Place { let isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, rivals: [Int], isPointedOut: Bool }
+    private struct Place { let isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, rivals: [Int], wasSure: Bool? }
 
     /// Where a piece lies according to what was found so far and what the user said, without places that were cleared in the meantime.
     private func places(of element: Int, in s: Seen, _ feed: any TableFeed) -> [Place] {
         guard let size = s.views.first?.size else { return [] }
         let now = feed.frame.flatMap(Glance.init) ?? s.glance, changes = now.changes(since: s.glance)
         let found = Finder.merged(s.views.map { $0.found[element] ?? [] }, within: 0.01 * size.x)
-            .map { Place(isSure: $0.certainty == .sure, outline: $0.outline.map { $0 / size }, middle: $0.middle / size, rivals: $0.rivals, isPointedOut: false) }
+            .map { Place(isSure: $0.certainty == .sure, outline: $0.outline.map { $0 / size }, middle: $0.middle / size, rivals: $0.rivals, wasSure: $0.certainty == .sure) }
             .filter { changes.share(within: $0.outline) < 0.4 }
         let answers = answers.filter { $0.element == element && now.changes(since: $0.glance).share(within: $0.place.outline) < 0.4 }
         return answers.filter(\.isThere).map(\.place) + found.filter { f in !answers.contains { simd_distance($0.place.middle, f.middle) < 0.012 } }
@@ -397,7 +397,7 @@ final class Spotter {
         var new: [Light] = found.map { f in
             let same = lights.first { $0.state != .taken && simd_distance($0.middle, f.middle) < 0.02 }
             if same == nil { lastLight += 1 }
-            return Light(id: same?.id ?? lastLight, isSure: f.isSure, outline: f.outline, middle: f.middle, rivals: f.rivals, isPointedOut: f.isPointedOut)
+            return Light(id: same?.id ?? lastLight, isSure: f.isSure, outline: f.outline, middle: f.middle, rivals: f.rivals, wasSure: f.wasSure)
         }
         // Doubtful ones only distract while there are enough others.
         if new.count(where: \.isSure) >= max(1, left) { new.removeAll { !$0.isSure } }
@@ -443,7 +443,8 @@ final class Spotter {
     // MARK: What the user says about it
 
     private struct Answer {
-        let element: Int, place: Place
+        let element: Int
+        var place: Place
         /// Whether the piece is there, or something else.
         let isThere: Bool
         /// Only holds as long as the place looks like this.
@@ -452,31 +453,50 @@ final class Spotter {
         let number: Int
     }
 
-    /// The user pointed at a place in the live picture: at a light to say that it is another piece, or else at the piece that was missed.
+    /// The light that somebody means who points at a place in the live picture.
+    func light(at place: SIMD2<Float>) -> Light? {
+        lights.filter { $0.state != .taken && $0.isAt(place, proportion: Float(proportion)) }.min { simd_distance($0.middle, place) < simd_distance($1.middle, place) }
+    }
+
+    /// The user double-clicked in the live picture: a light to say that it is right, or else the piece that was missed.
     func report(at place: SIMD2<Float>) {
-        guard let wanted, let s = seen, phase == .done || phase == .looking || phase == .flashing else { return }
+        guard wanted != nil, let s = seen, phase == .done || phase == .looking || phase == .flashing else { return }
+        if let light = light(at: place) { return confirm(light, s) }
+        record(.missed, at: place, wasSure: nil, s)
+        // Until its outline is known, and if it cannot be told, a circle has to do.
+        let ring = (0..<24).map { place + 0.016 * SIMD2(cos(Float($0) * .pi / 12), sin(Float($0) * .pi / 12) * Float(proportion)) }
+        let number = answer(.missed, isThere: true, ring, place, wasSure: nil, s)
+        Task {
+            guard let finder = await finder?.value, let v = s.views.first, let i = answers.firstIndex(where: { $0.number == number }) else { return }
+            guard let f = await Self.find(answers[i].element, at: place * v.size, in: v.look, finder), f.score > Self.leastFit, let i = answers.firstIndex(where: { $0.number == number }) else { return }
+            answers[i].place = Place(isSure: true, outline: f.outline.map { $0 / v.size }, middle: f.middle / v.size, rivals: [], wasSure: nil)
+            showAnswers()
+        }
+    }
+
+    private func confirm(_ light: Light, _ s: Seen) {
+        // Once is enough.
+        guard let wanted, !answers.contains(where: { $0.element == wanted.element.id && $0.isThere && $0.place.middle == light.middle }) else { return }
+        record(.right, light, s)
+        _ = answer(.right, isThere: true, light.outline, light.middle, wasSure: light.wasSure, s)
+    }
+
+    /// The user says that a light is on another piece.
+    func reject(_ light: Light) {
+        guard let wanted, let s = seen else { return }
+        record(.wrong, light, s)
+        answers.removeAll { $0.element == wanted.element.id && $0.place.middle == light.middle }
+        _ = answer(.wrong, isThere: false, light.outline, light.middle, wasSure: light.wasSure, s)
+    }
+
+    /// Remembers what the user said, shows it, and offers to take it back.
+    private func answer(_ kind: Report.Kind, isThere: Bool, _ outline: [SIMD2<Float>], _ middle: SIMD2<Float>, wasSure: Bool?, _ s: Seen) -> Int {
+        guard let wanted else { return 0 }
         lastNote += 1
-        let number = lastNote, glance = feed?.frame.flatMap(Glance.init) ?? s.glance
-        func answer(_ isThere: Bool, _ outline: [SIMD2<Float>], _ middle: SIMD2<Float>) -> Answer {
-            Answer(element: wanted.element.id, place: Place(isSure: true, outline: outline, middle: middle, rivals: [], isPointedOut: true), isThere: isThere, glance: glance, number: number)
-        }
-        if let light = lights.filter({ $0.state != .taken && $0.isAt(place, proportion: Float(proportion)) }).min(by: { simd_distance($0.middle, place) < simd_distance($1.middle, place) }) {
-            record(.wrong, light, s)
-            answers.removeAll { $0.element == wanted.element.id && $0.isThere && $0.place.middle == light.middle }
-            answers.append(answer(false, light.outline, light.middle))
-            show(Note(kind: .wrong, place: light.middle, number: number))
-        } else {
-            record(.missed, at: place, wasSure: nil, s)
-            // Until its outline is known, and if it cannot be told, a circle has to do.
-            answers.append(answer(true, (0..<24).map { place + 0.016 * SIMD2(cos(Float($0) * .pi / 12), sin(Float($0) * .pi / 12) * Float(proportion)) }, place))
-            show(Note(kind: .missed, place: place, number: number))
-            Task {
-                guard let finder = await finder?.value, let v = s.views.first, let f = await Self.find(wanted.element.id, at: place * v.size, in: v.look, finder), f.score > Self.leastFit, let i = answers.firstIndex(where: { $0.number == number }) else { return }
-                answers[i] = answer(true, f.outline.map { $0 / v.size }, f.middle / v.size)
-                showAnswers()
-            }
-        }
+        answers.append(Answer(element: wanted.element.id, place: Place(isSure: true, outline: outline, middle: middle, rivals: [], wasSure: wasSure), isThere: isThere, glance: feed?.frame.flatMap(Glance.init) ?? s.glance, number: lastNote))
+        show(Note(kind: kind, place: middle, number: lastNote))
         showAnswers()
+        return lastNote
     }
 
     /// Below this the outline of a piece that was pointed out would only confuse.
@@ -514,7 +534,7 @@ final class Spotter {
         }
     }
 
-    private func record(_ kind: Report.Kind, _ light: Light, _ s: Seen) { record(kind, at: light.middle, wasSure: light.isPointedOut ? nil : light.isSure, s) }
+    private func record(_ kind: Report.Kind, _ light: Light, _ s: Seen) { record(kind, at: light.middle, wasSure: light.wasSure, s) }
 
     private func record(_ kind: Report.Kind, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) {
         guard let wanted, let size = s.views.first?.size else { return }
