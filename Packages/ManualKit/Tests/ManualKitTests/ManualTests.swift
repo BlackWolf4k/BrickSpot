@@ -1,0 +1,81 @@
+import BrickParts
+import CoreGraphics
+import Foundation
+import Testing
+@testable import ManualKit
+
+private let manual = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../../../Manuals/10367/6597293.pdf").standardizedFileURL
+
+/// Runs on the manual of set 10367 when it lies in the project's `Manuals` folder.
+@Suite(.enabled(if: FileManager.default.fileExists(atPath: manual.path))) struct ManualTests {
+    static let source = Result { try ManualSource(url: manual) }
+    static let structure = source.map { ManualStructure.read($0) }
+
+    @Test func partsAndStepsAreComplete() throws {
+        let s = try Self.structure.get()
+        #expect(s.inventory.count == 301)
+        #expect(s.inventory.map(\.quantity).reduce(0, +) == 1202)
+        #expect(s.inventory.allSatisfy { $0.elementID != nil })
+        #expect(s.steps.stepNumbers == Array(1...318))
+        #expect(s.steps.buildPages == 10...201)
+        #expect(s.parts.allSatisfy { $0.match != nil })
+        // What the steps call for has to add up to what is in the box, for nearly every part.
+        var used = [Int](repeating: 0, count: s.inventory.count)
+        for list in s.needs.values { for n in list { used[n.entry] += n.quantity } }
+        #expect(used.indices.filter { used[$0] == s.inventory[$0].quantity }.count >= 270)
+    }
+
+    @Test func onlyTheBuildIsAnalysed() throws {
+        let s = try Self.structure.get(), drawings = s.drawings(try Self.source.get())
+        // Three pictures show a part in its true size, for measuring.
+        #expect(drawings.count == 648)
+        #expect(drawings.allSatisfy { (10...201).contains($0.page) })
+        #expect(Set(drawings.map(\.step)) == Set(1...318))
+    }
+
+    @Test func firstStepsAreRecognised() throws {
+        let s = try Self.structure.get(), r = Recognizer(s), drawings = s.drawings(try Self.source.get(), pages: [10])
+        #expect(Set(drawings.map(\.step)) == [1, 2, 3, 4])
+        var wrong: [String] = [], certain = 0
+        try r.indexer().run(drawings) { report in
+            let needed = Set((s.needs[report.indexed.drawing.step] ?? []).map(\.entry))
+            for (g, p) in report.indexed.pieces.enumerated() {
+                guard p.isCertain else { continue }
+                certain += 1
+                if !needed.contains(p.candidates[0]) { wrong.append("step \(report.indexed.drawing.step), piece \(g)") }
+            }
+        }
+        #expect(certain >= 8)
+        #expect(wrong.isEmpty)
+    }
+
+    /// The parts box of a step says exactly what can be picked in it.
+    @Test func stepsAddUpToTheirPartsBoxes() throws {
+        let library = PartLibrary(folder: manual.appending(path: "../../../Library").standardizedFileURL)
+        let s = try Self.structure.get(), drawings = s.drawings(try Self.source.get(), pages: Array(10...60))
+        var most: [Int: [Int: Int]] = [:]
+        try Recognizer(s, library: library).indexer().run(drawings) { r in
+            var count: [Int: Int] = [:]
+            for (k, p) in r.indexed.pieces.enumerated() where r.indexed.areas[k] >= 40 { count[p.candidates[0], default: 0] += 1 }
+            most[r.indexed.drawing.step, default: [:]].merge(count) { max($0, $1) }
+        }
+        var wanted = 0, found = 0
+        for (step, have) in most {
+            let needs = s.needs[step] ?? []
+            #expect(Set(have.keys).isSubset(of: Set(needs.map(\.entry))), "step \(step)")
+            for n in needs { wanted += n.quantity; found += have[n.entry] ?? 0; #expect((have[n.entry] ?? 0) <= n.quantity, "step \(step)") }
+        }
+        // Some pieces are hidden in the drawings. Without exact shapes a few more are missed.
+        #expect(Float(found) > (library == nil ? 0.8 : 0.88) * Float(wanted), "\(found) of \(wanted)")
+    }
+
+    @Test func otherPDFsAreTurnedDown() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "ManualKitTests-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var box = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let context = try #require(CGContext(file as CFURL, mediaBox: &box, nil))
+        context.beginPDFPage(nil); context.fill([CGRect(x: 50, y: 50, width: 80, height: 40)]); context.endPDFPage(); context.closePDF()
+        #expect(throws: ManualError.self) { try ManualImporter.run(file) }
+        #expect(!FileManager.default.fileExists(atPath: ManualIndex.fileURL(for: file).path))
+    }
+}

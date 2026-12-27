@@ -1,0 +1,87 @@
+import BrickParts
+import Foundation
+import simd
+@testable import PieceFinder
+
+/// Simple parts made up for the tests, and photos of them on a white table.
+enum Toy {
+    /// A solid plate, brick or tile that covers `x` by `y` studs; `height` in millimetres.
+    static func mesh(_ x: Int, _ y: Int, height: Float = 3.2, hasStuds: Bool) -> Mesh {
+        var m = Mesh()
+        func add(_ p: [SIMD3<Float>], _ role: Mesh.Role) {
+            for k in 1..<(p.count - 1) { m.corners += [p[0], p[k], p[k + 1]]; m.colors.append(16); m.roles.append(role) }
+        }
+        /// An upright prism over a ring of points that runs counterclockwise.
+        func prism(_ ring: [SIMD2<Float>], _ low: Float, _ high: Float, _ role: Mesh.Role, hasUprights: Bool) {
+            add(ring.map { SIMD3($0, high) }, role)
+            add(ring.reversed().map { SIMD3($0, low) }, role)
+            for (k, a) in ring.enumerated() {
+                let b = ring[(k + 1) % ring.count]
+                add([SIMD3(a, low), SIMD3(b, low), SIMD3(b, high), SIMD3(a, high)], role)
+                m.edges += [SIMD3(a, low), SIMD3(b, low), SIMD3(a, high), SIMD3(b, high)]
+                if hasUprights { m.edges += [SIMD3(a, low), SIMD3(a, high)] }
+            }
+        }
+        let half = SIMD2(Float(x), Float(y)) * 4
+        prism([SIMD2(-half.x, -half.y), SIMD2(half.x, -half.y), half, SIMD2(-half.x, half.y)], 0, height, .body, hasUprights: true)
+        if hasStuds {
+            for i in 0..<x { for j in 0..<y {
+                let c = SIMD2(Float(i) * 8 + 4, Float(j) * 8 + 4) - half
+                prism((0..<16).map { c + 2.4 * SIMD2(cos(Float($0) * .pi / 8), sin(Float($0) * .pi / 8)) }, height, height + 1.7, .stud, hasUprights: false)
+                m.studs.append((SIMD3(c, height), SIMD3(0, 0, 1)))
+            } }
+        }
+        return m
+    }
+
+    /// Colours as in the real set: LDraw's number, and what the camera makes of it in the light of the flash.
+    enum Color: Int { case darkGrey = 72, tan = 19, darkTan = 28, black = 0
+        var look: SIMD3<Float> {
+            switch self {
+            case .darkGrey: SIMD3(0.27, 0.29, 0.31)
+            case .tan: SIMD3(0.98, 0.88, 0.64)
+            case .darkTan: SIMD3(0.54, 0.46, 0.31)
+            case .black: SIMD3(0.03, 0.03, 0.03)
+            }
+        }
+    }
+
+    static func part(_ id: Int, _ x: Int, _ y: Int, hasStuds: Bool, _ color: Color, quantity: Int = 1) -> Finder.Part {
+        Finder.Part(id: id, title: "\(hasStuds ? "Plate" : "Tile")  \(x) x  \(y)", mesh: mesh(x, y, hasStuds: hasStuds), color: color.rawValue, quantity: quantity)
+    }
+
+    static func finder(_ parts: [Finder.Part]) -> Finder { Finder(parts: parts, palette: [72: (SIMD3(100, 100, 100), false), 19: (SIMD3(215, 186, 140), false), 28: (SIMD3(137, 125, 98), false), 0: (SIMD3(27, 42, 52), false)]) }
+
+    /// A piece on the table with its studs up: the place of its middle in millimetres from the one below the camera, y away from the viewer.
+    struct Piece { var part: Finder.Part, color: Color, at: SIMD2<Float>, degrees: Float }
+
+    static let size = SIMD2(1200, 900)
+
+    static func camera(distance: Float = 318) -> TableCamera { TableCamera(focal: 1387, center: SIMD2(Float(size.x), Float(size.y)) / 2, distance: distance) }
+
+    /// Where the middle of a piece shows up.
+    static func pixel(_ p: Piece, _ camera: TableCamera) -> SIMD2<Float> { SIMD2(p.at.x, -p.at.y) * camera.focal / (camera.distance - 2) + camera.center }
+
+    /// A photo from straight above; the light gets weaker to one side, and the sensor adds its noise.
+    static func photo(_ pieces: [Piece], _ camera: TableCamera) -> Photo {
+        let w = size.x, h = size.y
+        var light = [SIMD3<Float>](repeating: SIMD3(repeating: 1), count: w * h), random = SystemRandom(seed: 5)
+        for p in pieces {
+            let shape = p.part.shape!, up = SIMD3<Float>(0, 0, 1)
+            // The way it lies with its studs up.
+            let pose = shape.poses.max { $0.turn.act(up).z < $1.turn.act(up).z }!
+            let turn = simd_quatf(angle: p.degrees * .pi / 180, axis: up) * pose.turn, sun = simd_normalize(SIMD3<Float>(0.35, 0.5, 1.2))
+            guard let v = PieceView(shape, Placement(turn: turn, at: SIMD3(p.at, pose.height)), Overhead(focal: camera.focal, distance: camera.distance)) else { continue }
+            for y in 0..<v.height { for x in 0..<v.width where v.triangles[y * v.width + x] >= 0 {
+                let q = v.corner + SIMD2(Float(x), Float(y)) + camera.center, i = Int(q.x), j = Int(q.y)
+                guard i >= 0, j >= 0, i < w, j < h else { continue }
+                let shade = 0.35 + 0.7 * max(0, simd_dot(turn.act(shape.normals[Int(v.triangles[y * v.width + x])]), sun))
+                light[j * w + i] = p.color.look * shade * (v.marks[y * v.width + x] == 0 ? 1 : 0.6)
+            } }
+        }
+        return Photo(width: w, height: h, pixels: light.enumerated().map { k, c in
+            let v = c * (235 - 50 * Float(k % w) / Float(w)) + random.next() * 2
+            return SIMD4(UInt8(max(0, min(255, v.x))), UInt8(max(0, min(255, v.y))), UInt8(max(0, min(255, v.z))), 255)
+        })
+    }
+}

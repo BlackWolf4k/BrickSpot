@@ -1,0 +1,18 @@
+# Built by ./build-app.sh and by Swift
+/BrickSpot.app
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+
+# Downloads, see "Sources and licences" in the README
+/Library/LDraw/
+/Library/Rebrickable/
+/Manuals/*/*.pdf
+*.brickindex
+
+# The certificate BrickSpot is signed with
+/Config/*.keychain-db
+/Config/.fl*
+
+.DS_Store

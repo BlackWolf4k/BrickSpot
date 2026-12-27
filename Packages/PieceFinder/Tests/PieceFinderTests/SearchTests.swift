@@ -1,0 +1,81 @@
+import BrickParts
+import Foundation
+import Testing
+import simd
+@testable import PieceFinder
+
+@Suite struct ShapeTests {
+    @Test func plateRestsOnItsLargeSides() throws {
+        let plate = try #require(Shape(title: "Plate  2 x  4", mesh: Toy.mesh(2, 4, hasStuds: true)))
+        #expect(plate.poses.count == 2)
+        #expect(abs(plate.poses.reduce(0) { $0 + $1.chance } - 1) < 0.01)
+        #expect(plate.poses.allSatisfy { abs($0.size.x - 32) < 0.1 && abs($0.size.y - 16) < 0.1 && $0.chance > 0.25 })
+        #expect(plate.kinds.count(where: { $0 == .stud }) == 8 * 32)
+    }
+
+    @Test func brickStandsAndLies() throws {
+        let brick = try #require(Shape(title: "Brick  2 x  4", mesh: Toy.mesh(2, 4, height: 9.6, hasStuds: true)))
+        // Bottom, both long sides, and maybe the studs or the ends.
+        #expect(brick.poses.count >= 3)
+        #expect(brick.poses.contains { abs($0.size.y - 11.3) < 0.1 } && brick.poses.contains { abs($0.size.y - 16) < 0.1 })
+    }
+
+    @Test func nothingIsNoShape() { #expect(Shape(title: "", mesh: Mesh()) == nil) }
+}
+
+@Suite struct SearchTests {
+    static let parts = [
+        Toy.part(10, 2, 4, hasStuds: true, .darkGrey, quantity: 2), Toy.part(11, 2, 4, hasStuds: true, .tan), Toy.part(12, 2, 3, hasStuds: true, .darkGrey, quantity: 2),
+        Toy.part(13, 1, 4, hasStuds: true, .darkGrey), Toy.part(14, 1, 6, hasStuds: false, .darkTan), Toy.part(15, 2, 6, hasStuds: true, .black, quantity: 2),
+        Toy.part(16, 2, 6, hasStuds: true, .darkTan), Toy.part(17, 1, 3, hasStuds: false, .tan),
+    ]
+    static let finder = Toy.finder(parts)
+    static func piece(_ id: Int, _ x: Float, _ y: Float, _ degrees: Float) -> Toy.Piece {
+        let p = parts.first { $0.id == id }!
+        return Toy.Piece(part: p, color: Toy.Color(rawValue: p.color)!, at: SIMD2(x, y), degrees: degrees)
+    }
+    /// Everything but the last two parts lies on the table.
+    static let pieces = [piece(10, -90, 60, 20), piece(10, 40, -55, 111), piece(11, -30, 50, 75), piece(12, 70, 40, 160), piece(12, -80, -20, 5), piece(13, 10, 5, 48), piece(14, -40, -60, 15), piece(15, 95, -20, 90), piece(15, 25, 70, 3)]
+    static let camera = Toy.camera(), look = Look(Toy.photo(pieces, camera), isFlash: true, camera: camera)
+
+    @Test(arguments: [10, 11, 12, 13, 14, 15]) func everyPieceIsFoundWhereItLies(id: Int) {
+        let there = Self.pieces.filter { $0.part.id == id }.map { Toy.pixel($0, Self.camera) }, found = Self.finder.find(id, in: Self.look)
+        for p in there { #expect(found.contains { simd_distance($0.middle, p) < 4 }, "\(id) at \(p), found \(found.map(\.middle))") }
+        // Whatever is called sure has to be right.
+        for f in found where f.certainty == .sure { #expect(there.contains { simd_distance($0, f.middle) < 4 }, "\(id) at \(f.middle)") }
+        #expect(found.contains { $0.certainty == .sure })
+    }
+
+    @Test(arguments: [16, 17]) func absentPiecesAreNotMadeUp(id: Int) { #expect(!Self.finder.find(id, in: Self.look).contains { $0.certainty == .sure }) }
+
+    @Test func outlineGoesAroundThePiece() throws {
+        let f = try #require(Self.finder.find(11, in: Self.look).first), line = f.outline
+        // Twice the area by the shoelace formula; a plate 2 × 4 covers 512 mm².
+        let area = abs(line.indices.reduce(Float(0)) { s, k in let a = line[k], b = line[(k + 1) % line.count]; return s + a.x * b.y - b.x * a.y }) / 2
+        #expect(abs(area / (512 * pow(Self.camera.focal / (Self.camera.distance - 3), 2)) - 1) < 0.08)
+        #expect(simd_distance(line.reduce(.zero, +) / Float(line.count), f.middle) < 12)
+    }
+
+    @Test func whatLiesThere() throws {
+        let best = Self.finder.identify(at: Toy.pixel(Self.piece(13, 10, 5, 48), Self.camera), in: Self.look)
+        #expect(best.first?.id == 13)
+    }
+
+    @Test func emptyTable() {
+        let look = Look(Toy.photo([], Self.camera), isFlash: true, camera: Self.camera)
+        #expect(Self.parts.allSatisfy { Self.finder.find($0.id, in: look).isEmpty })
+        #expect(Self.finder.survey(Toy.photo([], Self.camera), isFlash: true) == nil)
+        #expect(Self.finder.find(999, in: look).isEmpty)
+    }
+
+    /// From pieces that lie flat follows how high the camera is, whatever it was believed to be.
+    @Test(arguments: [300, 340] as [Float]) func cameraHeight(distance: Float) throws {
+        var many = Self.pieces
+        for (k, p) in [SIMD2<Float>(-100, 0), SIMD2(-10, -30), SIMD2(60, 0), SIMD2(105, 65), SIMD2(-60, 20), SIMD2(70, -70), SIMD2(-100, -65)].enumerated() { many.append(Self.piece(k % 2 == 0 ? 10 : 12, p.x, p.y, Float(k) * 47)) }
+        let photo = Toy.photo(many, Toy.camera(distance: distance))
+        for known in [nil, Toy.camera(distance: 318)] {
+            let c = try #require(Self.finder.survey(photo, isFlash: true, focal: 1387, known: known))
+            #expect(abs(c.distance / distance - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°")
+        }
+    }
+}
