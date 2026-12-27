@@ -24,6 +24,8 @@ let usage = """
           where parts lie in a picture, as the app would light them up
       whatis <sample> <x,y>…
           which parts fit best at a place
+      reports <folder>
+          what the search says today about everything the user reported to the app
       survey <sample>…
           how the camera stands
       colors <sample> <x,y>…
@@ -102,6 +104,32 @@ case "times":
     let look = timed("look") { Look(seen, isFlash: true, camera: camera) }
     for n in args[4...] { if let k = kit.numbers.firstIndex(of: n) { _ = timed("find \(n)") { finder.find(k, in: look) }; _ = timed("again") { finder.find(k, in: look) } } }
     _ = timed("glance") { Glance(frame) }
+case "reports":
+    struct Report: Decodable { let kind: String, element: String, name: String, step: Int?, x: Float, y: Float, wasSure: Bool?, pictures: String?, camera: [Float]? }
+    let kit = Kit(library), folder = args[3], lines = ((try? String(contentsOfFile: folder + "/reports.jsonl", encoding: .utf8)) ?? "").split(separator: "\n")
+    var reports: [Report] = []
+    for line in lines {
+        guard let r = try? JSONDecoder().decode(Report.self, from: Data(line.utf8)) else { print("cannot read: \(line)"); continue }
+        // Taken back right after it was made.
+        if r.kind == "withdrawn" { if let i = reports.lastIndex(where: { $0.element == r.element && $0.kind != "taken" }) { reports.remove(at: i) } } else { reports.append(r) }
+    }
+    var looks: [String: Look] = [:], good = 0
+    for r in reports {
+        guard let name = r.pictures, let c = r.camera, let id = kit.numbers.firstIndex(of: r.element) else { print("no pictures: \(r.kind) \(r.element) \(r.name)"); continue }
+        var found: [Finder.Find] = []
+        for light in ["flash", "room"] where light == "room" || FileManager.default.fileExists(atPath: "\(folder)/\(name)_flash.jpg") {
+            let key = "\(folder)/\(name):\(light)"
+            if looks[key] == nil {
+                let p = sample(key), camera = TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(c[1], c[2], c[3])), distance: c[0])
+                looks[key] = Look(p, isFlash: light == "flash", camera: camera)
+            }
+            found += kit.finder.find(id, in: looks[key]!)
+        }
+        let there = found.filter { simd_distance($0.middle, SIMD2(r.x, r.y)) < 30 }, says = there.contains { $0.certainty == .sure } ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
+        good += isRight ? 1 : 0
+        print(isRight ? "ok   " : "WRONG", "\(r.kind): \(r.name) \(r.element) at \(Int(r.x)),\(Int(r.y)) in \(name), now \(says)")
+    }
+    print("\(good) of \(reports.count) as the user says")
 case "traits", "locate", "whatis", "survey":
     // traits|locate <sample> <element>…, whatis <sample> <x,y>…, survey <sample>…; see `sample`.
     // CAMERA="<distance> <up x> <up y>" when it is known already.

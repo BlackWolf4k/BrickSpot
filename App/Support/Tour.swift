@@ -94,6 +94,8 @@ enum Tour {
                 try? await Task.sleep(for: .seconds(number(1, or: 8)))
                 let time = start.duration(to: .now) / .seconds(1), size = camera.device.activeFormat.formatDescription.dimensions
                 print("tell:", size.width, "x", size.height, String(format: "%.1f frames per second, %.1f %% of one core", Double(camera.frameCount - count) / time, (work() - before) / time * 100))
+            // How the camera of the samples stands, which takes a while to find out: `stand 318 -0.016 0.009`, before the source is chosen
+            case "stand": Settings.set([1442.1, 960, 720, number(2, or: 0), number(3, or: 0), -1, number(1, or: 318)], for: "Stand samples")
             case "sample": model.spotter.showSample(Int(number(1, or: 1)))
             case "rotate": model.spotter.turnPicture()
             case "again": model.spotter.lookAgain()
@@ -105,6 +107,17 @@ enum Tour {
                 let xs = lit[k].outline.map { CGFloat($0.x) }, ys = lit[k].outline.map { CGFloat($0.y) }
                 (model.spotter.feed as? SampleFeed)?.paint(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
             case "arm": (model.spotter.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
+            // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back, `reject` the last piece
+            case "double":
+                pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5))
+                for n in 1...2 { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: type, location: CGPoint(x: pointer.x * window.frame.width, y: (1 - pointer.y) * window.frame.height), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1) { window.sendEvent(e) }
+                    try? await Task.sleep(for: .milliseconds(30))
+                } }
+            case "report": model.spotter.report(at: SIMD2(Float(number(1, or: 0.5)), Float(number(2, or: 0.5))))
+            case "undo": model.spotter.withdrawReport()
+            case "reject": model.spotter.rejectTaken()
             case "wait": try? await Task.sleep(for: .seconds(number(1, or: 0.5)))
             case "shot": await photograph(words.count > 1 ? words[1] : "shot", to: folder)
             case "burst":

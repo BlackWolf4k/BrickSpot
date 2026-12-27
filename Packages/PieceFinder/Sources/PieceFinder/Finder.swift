@@ -142,6 +142,16 @@ public final class Finder: Sendable {
         return found.compactMap { $0 }.sorted { $0.score > $1.score }.prefix(count).map { (parts[$0.part].id, $0.score, find($0, id: 0, .maybe, [], in: look).outline) }
     }
 
+    /// How a part lies at a pixel of the photo if somebody knows that it is there, whatever the search thinks of the place; nil if it cannot be
+    /// made to fit at all.
+    public func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look) -> Find? {
+        guard let k = parts.firstIndex(where: { $0.id == id }), let shape = parts[k].shape else { return nil }
+        let scene = look.scene, at = scene.turnedPoint(pixel), evidence = evidence(parts[k].color, look.light)
+        let spots = scene.scan(shape, colors: scene.colorMap(evidence), around: at, reach: min(90, shape.radius * SearchScene.density * 0.8), angles: (0..<72).map { Float($0) * .pi / 36 }, poses: Array(shape.poses.indices), limit: 12)
+        let fits = Parallel.map(spots.count) { scene.fit(shape, spots[$0], evidence: evidence) }.compactMap { $0 }.filter { $0.view.covers(at - scene.center) }
+        return fits.map { Sighting(part: k, fit: $0, score: score($0, k, in: look)) }.max { $0.score < $1.score }.map { find($0, id: 0, .sure, [], in: look) }
+    }
+
     // MARK: Search
 
     /// The places where a part lies or may lie, best first.

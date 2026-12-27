@@ -11,6 +11,9 @@ xcuserdata/
 /Manuals/*/*.pdf
 *.brickindex
 
+# What the user reports about the search, with pictures of the table
+/Reports/
+
 # The certificate BrickSpot is signed with
 /Config/*.keychain-db
 /Config/.fl*

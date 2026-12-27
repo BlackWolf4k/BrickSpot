@@ -59,7 +59,7 @@ final class AppModel {
     func look(for target: PieceTarget, from origin: UnitPoint) {
         self.origin = origin
         withAnimation(.sideSwitch) { self.target = target }
-        spotter.look(for: target.element, count: target.quantityInStep ?? 1)
+        spotter.look(for: target.element, step: target.step, count: target.quantityInStep ?? 1)
     }
 
     func backToManual() {

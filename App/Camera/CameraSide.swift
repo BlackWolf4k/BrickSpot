@@ -48,21 +48,50 @@ struct CameraSide: View {
     }
 }
 
-/// The live picture as large as it fits, with the lights on it.
+/// The live picture as large as it fits, with the lights on it. A double-click reports a piece that was missed, or a light that is wrong.
 private struct TablePicture: View {
     let spotter: Spotter
 
     var body: some View {
-        ZStack {
-            if let feed = spotter.feed {
-                LivePreview(layer: feed.layer, turns: spotter.turns)
-                LightsView(lights: spotter.lights, turns: spotter.turns, isSearching: spotter.phase.isSearching)
+        GeometryReader { room in
+            let turned = TurnedPicture(turns: spotter.turns, size: room.size)
+            ZStack {
+                if let feed = spotter.feed {
+                    LivePreview(layer: feed.layer, turns: spotter.turns)
+                    LightsView(lights: spotter.lights, picture: turned, isSearching: spotter.phase.isSearching)
+                }
             }
+            .contentShape(.rect)
+            .onTapGesture(count: 2) { spotter.report(at: turned.share(at: $0)) }
+            .overlay { if let note = spotter.note { NoteBubble(note: note, place: turned.point(at: note.place), room: room.size) { spotter.withdrawReport() }.id(note).transition(.scale(scale: 0.8).combined(with: .opacity)) } }
+            .animation(.bouncy(duration: 0.3), value: spotter.note)
         }
         .aspectRatio(spotter.turns % 2 == 0 ? spotter.proportion : 1 / spotter.proportion, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 14))
         .accessibilityElement()
         .accessibilityLabel("Live picture of the table")
+    }
+}
+
+/// Says that a report was noted, next to the place it is about.
+private struct NoteBubble: View {
+    let note: Spotter.Note
+    let place: CGPoint, room: CGSize
+    let withdraw: () -> Void
+
+    var body: some View {
+        let isAbove = place.y > 90
+        HStack(spacing: 10) {
+            Label(note.kind == .missed ? "Noted as missed" : "Noted as wrong", systemImage: note.kind == .missed ? "flag.fill" : "xmark")
+            Button("Undo", action: withdraw).buttonStyle(.link).foregroundStyle(Theme.highlight)
+        }
+        .fontWeight(.medium)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .fixedSize()
+        .frame(width: 0, height: 0, alignment: isAbove ? .bottom : .top)
+        .position(x: min(max(place.x, 120), room.width - 120), y: isAbove ? place.y - 34 : place.y + 34)
     }
 }
 
@@ -179,6 +208,7 @@ private struct SearchStatus: View {
             note("cube.transparent", "The part library doesn't have this shape, so it can't be lit up. Compare with the picture above.")
         } else if left <= 0 {
             note("checkmark.circle.fill", needed == 1 ? "Got it!" : "Got all \(needed)!", isGood: true)
+            Button("Wrong piece?") { spotter.rejectTaken() }.buttonStyle(.link).help("Notes that the light was wrong, and looks again")
         } else if sure > 0 {
             note("scope", sure == 1 ? "Here it is!" : sure == 2 ? "Here are two!" : "\(sure) of them are lit up!", isGood: true)
             if sure != left {
@@ -198,6 +228,12 @@ private struct SearchStatus: View {
             }
         } else {
             note("eye", "Not in sight. It may be hidden under other pieces or outside the picture. Spread the pieces a little, and the search starts again.")
+        }
+        if spotter.isKnown, left > 0 {
+            Text(lit.isEmpty ? "Can you see it? Double-click it, and BrickSpot notes what it missed." : "Double-click a light that is wrong, or a piece that was missed.")
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

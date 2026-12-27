@@ -38,12 +38,31 @@ final class Spotter {
         let outline: [SIMD2<Float>], middle: SIMD2<Float>
         /// Elements that look the same the way it lies.
         let rivals: [Int]
+        /// The search missed it, but the user pointed it out.
+        let isPointedOut: Bool
         var state = State.lit
+
+        /// Whether somebody who points there means this light. `proportion` is the width of the picture for a height of 1.
+        func isAt(_ p: SIMD2<Float>, proportion: Float) -> Bool {
+            let k = SIMD2(1, 1 / proportion), size = outline.map { simd_distance($0 * k, middle * k) }.max() ?? 0
+            var isIn = false, b = outline.last ?? .zero
+            for a in outline { if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isIn.toggle() }; b = a }
+            return isIn || simd_distance(p * k, middle * k) < max(0.008, size * 0.5)
+        }
+    }
+
+    /// What the user has just reported, and may take back.
+    struct Note: Hashable {
+        let kind: Report.Kind
+        /// Share of the live picture.
+        let place: SIMD2<Float>
+        fileprivate let number: Int
     }
 
     let sources = CameraSources()
     private(set) var phase = Phase.waking
     private(set) var lights: [Light] = []
+    private(set) var note: Note?
     private(set) var feed: (any TableFeed)?
     /// Width of the live picture for a height of 1.
     private(set) var proportion: CGFloat = 4 / 3
@@ -59,7 +78,7 @@ final class Spotter {
     /// Quarter turns, for whoever sits on another side of the table than the camera thinks.
     private(set) var turns = 0
 
-    @ObservationIgnored private var wanted: (element: Int, count: Int)?
+    @ObservationIgnored private var wanted: (element: ManualIndex.Element, step: Int?, count: Int)?
     @ObservationIgnored private var finder: Task<Finder?, Never>?
     @ObservationIgnored private var seen: Seen?
     /// The user was not happy with what room light showed.
@@ -75,6 +94,9 @@ final class Spotter {
     /// From photos to the live picture, which is the same for all photos of a camera.
     @ObservationIgnored private var mapping: PhotoMapping?
     @ObservationIgnored private var lastLight = 0
+    @ObservationIgnored private var lastNote = 0
+    /// What the user said about places on the table.
+    @ObservationIgnored private var answers: [Answer] = []
     #if DEBUG
     @ObservationIgnored private(set) var flashCount = 0
     /// How the camera stands, in words.
@@ -92,8 +114,8 @@ final class Spotter {
 
     // MARK: What the user does
 
-    func look(for element: ManualIndex.Element, count: Int) {
-        wanted = (element.id, count)
+    func look(for element: ManualIndex.Element, step: Int?, count: Int) {
+        wanted = (element, step, count)
         insistsOnFlash = false
         begin()
     }
@@ -103,6 +125,7 @@ final class Spotter {
         work?.cancel()
         wanted = nil
         lights = []
+        note = nil
         nap = Task {
             try? await Task.sleep(for: .seconds(180))
             if !Task.isCancelled { close() }
@@ -150,6 +173,7 @@ final class Spotter {
         nap?.cancel()
         work?.cancel()
         lights = []
+        note = nil
         takenCount = 0
         if phase != .choosing { phase = feed == nil ? .waking : .looking }
         work = Task { await run() }
@@ -210,7 +234,7 @@ final class Spotter {
     /// The pieces as they lie, until something changes.
     private struct Seen: Sendable {
         /// The live picture at that time.
-        let glance: Glance
+        let glance: Glance, time = Date.now
         /// With flash if that was necessary, and in room light; the better one comes first.
         var views: [View] = []
         /// Whether the flash has been tried.
@@ -231,20 +255,20 @@ final class Spotter {
         guard let feed = await connect(), let wanted, let task = finder else { return }
         guard let finder = await task.value else { phase = .blind; return }
         guard !Task.isCancelled else { return }
-        isKnown = finder.parts.first { $0.id == wanted.element }?.isKnown ?? false
+        isKnown = finder.parts.first { $0.id == wanted.element.id }?.isKnown ?? false
         guard isKnown else { phase = .done; return }
         while !Task.isCancelled {
             if phase != .dark, phase != .empty { phase = .looking }
             guard var s = await see(feed, finder) else { try? await Task.sleep(for: .milliseconds(500)); continue }
             let left = wanted.count - takenCount
-            var found = places(of: wanted.element, in: s, feed)
-            for i in s.views.indices where s.views[i].found[wanted.element] == nil && found.count(where: { $0.certainty == .sure }) < left {
-                s.views[i].found[wanted.element] = await Self.find(wanted.element, in: s.views[i].look, finder)
-                found = places(of: wanted.element, in: s, feed)
+            var found = places(of: wanted.element.id, in: s, feed)
+            for i in s.views.indices where s.views[i].found[wanted.element.id] == nil && found.count(where: \.isSure) < left {
+                s.views[i].found[wanted.element.id] = await Self.find(wanted.element.id, in: s.views[i].look, finder)
+                found = places(of: wanted.element.id, in: s, feed)
             }
             guard !Task.isCancelled else { return }
             seen = s
-            show(found, s, left: left)
+            show(found, left: left)
             if !s.isFlashed, usesFlash, feed.hasFlash, left > 0, insistsOnFlash || lights.count(where: \.isSure) < left {
                 // What is certain can be taken already, doubtful ones wait for the photo. Nobody's hand should be in it.
                 lights.removeAll { !$0.isSure }
@@ -355,20 +379,25 @@ final class Spotter {
         }
     }
 
-    /// Where a piece lies according to what was found so far, without places that were cleared in the meantime.
-    private func places(of element: Int, in s: Seen, _ feed: any TableFeed) -> [Finder.Find] {
+    /// Where a piece lies or may lie, in shares of the picture.
+    private struct Place { let isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, rivals: [Int], isPointedOut: Bool }
+
+    /// Where a piece lies according to what was found so far and what the user said, without places that were cleared in the meantime.
+    private func places(of element: Int, in s: Seen, _ feed: any TableFeed) -> [Place] {
         guard let size = s.views.first?.size else { return [] }
-        let changes = (feed.frame.flatMap(Glance.init) ?? s.glance).changes(since: s.glance)
-        return Finder.merged(s.views.map { $0.found[element] ?? [] }, within: 0.01 * size.x).filter { changes.share(within: $0.outline.map { $0 / size }) < 0.4 }
+        let now = feed.frame.flatMap(Glance.init) ?? s.glance, changes = now.changes(since: s.glance)
+        let found = Finder.merged(s.views.map { $0.found[element] ?? [] }, within: 0.01 * size.x)
+            .map { Place(isSure: $0.certainty == .sure, outline: $0.outline.map { $0 / size }, middle: $0.middle / size, rivals: $0.rivals, isPointedOut: false) }
+            .filter { changes.share(within: $0.outline) < 0.4 }
+        let answers = answers.filter { $0.element == element && now.changes(since: $0.glance).share(within: $0.place.outline) < 0.4 }
+        return answers.filter(\.isThere).map(\.place) + found.filter { f in !answers.contains { simd_distance($0.place.middle, f.middle) < 0.012 } }
     }
 
-    private func show(_ found: [Finder.Find], _ s: Seen, left: Int) {
-        guard let size = s.views.first?.size else { lights = []; return }
+    private func show(_ found: [Place], left: Int) {
         var new: [Light] = found.map { f in
-            let outline = f.outline.map { $0 / size }, middle = f.middle / size
-            let same = lights.first { $0.state != .taken && simd_distance($0.middle, middle) < 0.02 }
+            let same = lights.first { $0.state != .taken && simd_distance($0.middle, f.middle) < 0.02 }
             if same == nil { lastLight += 1 }
-            return Light(id: same?.id ?? lastLight, isSure: f.certainty == .sure, outline: outline, middle: middle, rivals: f.rivals)
+            return Light(id: same?.id ?? lastLight, isSure: f.isSure, outline: f.outline, middle: f.middle, rivals: f.rivals, isPointedOut: f.isPointedOut)
         }
         // Doubtful ones only distract while there are enough others.
         if new.count(where: \.isSure) >= max(1, left) { new.removeAll { !$0.isSure } }
@@ -393,7 +422,11 @@ final class Spotter {
             let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && calm < 40
             for i in lights.indices where lights[i].state != .taken {
                 let isGone = changes.share(within: lights[i].outline) > 0.4
-                if isGone, calm >= 3, !hasArm { lights[i].state = .taken; takenCount += 1 } else {
+                if isGone, calm >= 3, !hasArm {
+                    lights[i].state = .taken
+                    takenCount += 1
+                    record(.taken, lights[i], s)
+                } else {
                     let state: Light.State = isGone ? .covered : .lit
                     if lights[i].state != state { lights[i].state = state }
                 }
@@ -407,10 +440,97 @@ final class Spotter {
         return false
     }
 
+    // MARK: What the user says about it
+
+    private struct Answer {
+        let element: Int, place: Place
+        /// Whether the piece is there, or something else.
+        let isThere: Bool
+        /// Only holds as long as the place looks like this.
+        let glance: Glance
+        /// The report it comes from.
+        let number: Int
+    }
+
+    /// The user pointed at a place in the live picture: at a light to say that it is another piece, or else at the piece that was missed.
+    func report(at place: SIMD2<Float>) {
+        guard let wanted, let s = seen, phase == .done || phase == .looking || phase == .flashing else { return }
+        lastNote += 1
+        let number = lastNote, glance = feed?.frame.flatMap(Glance.init) ?? s.glance
+        func answer(_ isThere: Bool, _ outline: [SIMD2<Float>], _ middle: SIMD2<Float>) -> Answer {
+            Answer(element: wanted.element.id, place: Place(isSure: true, outline: outline, middle: middle, rivals: [], isPointedOut: true), isThere: isThere, glance: glance, number: number)
+        }
+        if let light = lights.filter({ $0.state != .taken && $0.isAt(place, proportion: Float(proportion)) }).min(by: { simd_distance($0.middle, place) < simd_distance($1.middle, place) }) {
+            record(.wrong, light, s)
+            answers.removeAll { $0.element == wanted.element.id && $0.isThere && $0.place.middle == light.middle }
+            answers.append(answer(false, light.outline, light.middle))
+            show(Note(kind: .wrong, place: light.middle, number: number))
+        } else {
+            record(.missed, at: place, wasSure: nil, s)
+            // Until its outline is known, and if it cannot be told, a circle has to do.
+            answers.append(answer(true, (0..<24).map { place + 0.016 * SIMD2(cos(Float($0) * .pi / 12), sin(Float($0) * .pi / 12) * Float(proportion)) }, place))
+            show(Note(kind: .missed, place: place, number: number))
+            Task {
+                guard let finder = await finder?.value, let v = s.views.first, let f = await Self.find(wanted.element.id, at: place * v.size, in: v.look, finder), f.score > Self.leastFit, let i = answers.firstIndex(where: { $0.number == number }) else { return }
+                answers[i] = answer(true, f.outline.map { $0 / v.size }, f.middle / v.size)
+                showAnswers()
+            }
+        }
+        showAnswers()
+    }
+
+    /// Below this the outline of a piece that was pointed out would only confuse.
+    private static let leastFit: Float = -3
+
+    /// The last report was a slip.
+    func withdrawReport() {
+        guard let note, let s = seen else { return }
+        answers.removeAll { $0.number == note.number }
+        record(.withdrawn, at: note.place, wasSure: nil, s)
+        self.note = nil
+        showAnswers()
+    }
+
+    /// The piece that was just picked up is not the right one after all.
+    func rejectTaken() {
+        guard let wanted, let s = seen, let i = lights.lastIndex(where: { $0.state == .taken }) else { return }
+        record(.wrong, lights[i], s)
+        lights.remove(at: i)
+        takenCount -= 1
+        // The rest of the table is still as it was, so what was found there counts.
+        if takenCount < wanted.count { work?.cancel(); work = Task { await run() } }
+    }
+
+    private func showAnswers() {
+        guard let wanted, let s = seen, let feed else { return }
+        show(places(of: wanted.element.id, in: s, feed), left: wanted.count - takenCount)
+    }
+
+    private func show(_ new: Note) {
+        note = new
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if note == new { note = nil }
+        }
+    }
+
+    private func record(_ kind: Report.Kind, _ light: Light, _ s: Seen) { record(kind, at: light.middle, wasSure: light.isPointedOut ? nil : light.isSure, s) }
+
+    private func record(_ kind: Report.Kind, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) {
+        guard let wanted, let size = s.views.first?.size else { return }
+        let at = place * size, camera = s.views.first?.look.scene.camera
+        let report = Report(kind: kind, element: wanted.element.number, name: wanted.element.name, step: wanted.step, x: Int(at.x), y: Int(at.y), wasSure: wasSure,
+                            pictures: s.time.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)_\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)", timeZone: .current, calendar: Calendar(identifier: .gregorian))),
+                            camera: camera.map { [$0.distance, $0.up.x, $0.up.y, $0.up.z] })
+        let photos = Dictionary(s.views.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a }
+        Task.detached(priority: .utility) { await ReportBook.shared.add(report, photos: photos) }
+    }
+
     // MARK: Away from the main thread
 
     @concurrent private static func finder(_ kit: [(Int, String, Int)]) async -> Finder? { ProjectFolder.library().map { Finder(kit: kit, library: $0) } }
     @concurrent private static func find(_ id: Int, in look: Look, _ finder: Finder) async -> [Finder.Find] { finder.find(id, in: look) }
+    @concurrent private static func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look, _ finder: Finder) async -> Finder.Find? { finder.find(id, at: pixel, in: look) }
     @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera) async -> Look { Look(p, isFlash: isFlash, camera: camera) }
     @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, _ finder: Finder) async -> TableCamera? { finder.survey(p, isFlash: isFlash, focal: focal, known: known) }
 

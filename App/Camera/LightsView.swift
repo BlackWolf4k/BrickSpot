@@ -1,36 +1,42 @@
 import SwiftUI
 
+/// Where things of the live picture are on the screen, when it is shown at `size` after some quarter turns to the right.
+nonisolated struct TurnedPicture {
+    let turns: Int, size: CGSize
+
+    /// `share` is a place in the picture as the camera takes it, in shares of it from the top left.
+    func point(at share: SIMD2<Float>) -> CGPoint {
+        let x = CGFloat(share.x), y = CGFloat(share.y)
+        let q = switch turns % 4 { case 1: CGPoint(x: 1 - y, y: x); case 2: CGPoint(x: 1 - x, y: 1 - y); case 3: CGPoint(x: y, y: 1 - x); default: CGPoint(x: x, y: y) }
+        return CGPoint(x: q.x * size.width, y: q.y * size.height)
+    }
+
+    func share(at point: CGPoint) -> SIMD2<Float> {
+        let x = Float(point.x / max(1, size.width)), y = Float(point.y / max(1, size.height))
+        return switch turns % 4 { case 1: SIMD2(y, 1 - x); case 2: SIMD2(1 - x, 1 - y); case 3: SIMD2(1 - y, x); default: SIMD2(x, y) }
+    }
+}
+
 /// Lights up the found pieces on top of the live picture, while everything around them steps back.
 struct LightsView: View {
     let lights: [Spotter.Light]
-    /// Quarter turns of the picture to the right.
-    let turns: Int
+    let picture: TurnedPicture
     let isSearching: Bool
 
     var body: some View {
-        GeometryReader { room in
-            ZStack {
-                Veil(outlines: lights.filter { $0.state != .taken }.map { points($0.outline, room.size) })
-                    .fill(.black.opacity(lights.isEmpty ? 0 : 0.32), style: FillStyle(eoFill: true))
-                    .animation(.easeOut(duration: 0.25), value: lights)
-                ForEach(lights) { light in
-                    LitPiece(light: light, outline: points(light.outline, room.size), middle: points([light.middle], room.size)[0])
-                        .transition(.opacity)
-                }
-                if isSearching { Sweep().transition(.opacity) }
+        ZStack {
+            Veil(outlines: lights.filter { $0.state != .taken }.map { $0.outline.map(picture.point) })
+                .fill(.black.opacity(lights.isEmpty ? 0 : 0.32), style: FillStyle(eoFill: true))
+                .animation(.easeOut(duration: 0.25), value: lights)
+            ForEach(lights) { light in
+                LitPiece(light: light, outline: light.outline.map(picture.point), middle: picture.point(at: light.middle))
+                    .transition(.opacity)
             }
-            .animation(.easeOut(duration: 0.2), value: isSearching)
+            if isSearching { Sweep().transition(.opacity) }
         }
+        .animation(.easeOut(duration: 0.2), value: isSearching)
         .clipped()
         .allowsHitTesting(false)
-    }
-
-    private func points(_ unit: [SIMD2<Float>], _ size: CGSize) -> [CGPoint] {
-        unit.map { p in
-            let x = CGFloat(p.x), y = CGFloat(p.y)
-            let q = switch turns % 4 { case 1: CGPoint(x: 1 - y, y: x); case 2: CGPoint(x: 1 - x, y: 1 - y); case 3: CGPoint(x: y, y: 1 - x); default: CGPoint(x: x, y: y) }
-            return CGPoint(x: q.x * size.width, y: q.y * size.height)
-        }
     }
 }
 
