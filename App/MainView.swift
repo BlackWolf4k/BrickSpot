@@ -1,27 +1,33 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The window has two sides: the manual, and the camera view that opens over it.
+/// The window has two sides: a page of the manual on the left, and the live picture of the table on the right.
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     var body: some View {
         @Bindable var model = model
         ZStack {
             if let reader = model.reader {
-                ManualSide(reader: reader).id(ObjectIdentifier(reader))
+                GeometryReader { window in
+                    let page = reader.pages.pageSize
+                    HStack(spacing: 0) {
+                        ManualSide(reader: reader)
+                            .id(ObjectIdentifier(reader))
+                            .overlay {
+                                if let job = model.job { ImportCard(job: job) { model.cancelImport() }.transition(.scale(scale: 0.92).combined(with: .opacity)) }
+                            }
+                            // As high as the window, unless that leaves too little for the camera.
+                            .frame(width: (min(window.size.height * page.width / page.height, window.size.width * 0.525)).rounded())
+                            // Names of long pieces may reach over the edge.
+                            .zIndex(1)
+                        CameraSide()
+                    }
+                }
+                // The page is another one, or its pieces have become known.
+                .onChange(of: [reader.page, reader.needs?.count ?? -1], initial: true) { model.pageChanged() }
             } else {
                 WelcomeView().opacity(model.isStarting ? 0 : 1)
-            }
-            if let job = model.job {
-                ImportCard(job: job) { model.cancelImport() }
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
-            }
-            if let target = model.target {
-                CameraSide(target: target)
-                    .transition(reducesMotion ? AnyTransition.opacity : AnyTransition(IrisTransition(origin: model.origin)))
-                    .zIndex(1)
             }
         }
         .ignoresSafeArea()
@@ -39,31 +45,6 @@ struct MainView: View {
         }
         .alert("The manual could not be read", isPresented: Binding { model.problem != nil } set: { if !$0 { model.dismissProblem() } }) {
         } message: { Text(model.problem ?? "") }
-    }
-}
-
-/// Opens like a lens from the piece that was clicked, and closes back onto it.
-private struct IrisTransition: Transition {
-    let origin: UnitPoint
-
-    func body(content: Content, phase: TransitionPhase) -> some View {
-        content.mask { Iris(origin: origin, opening: phase.isIdentity ? 1 : 0) }
-    }
-}
-
-private struct Iris: Shape {
-    let origin: UnitPoint
-    var opening: Double
-
-    nonisolated var animatableData: Double {
-        get { opening }
-        set { opening = newValue }
-    }
-
-    nonisolated func path(in rect: CGRect) -> Path {
-        let c = CGPoint(x: rect.minX + origin.x * rect.width, y: rect.minY + origin.y * rect.height)
-        let r = hypot(max(c.x - rect.minX, rect.maxX - c.x), max(c.y - rect.minY, rect.maxY - c.y)) * opening
-        return Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
     }
 }
 

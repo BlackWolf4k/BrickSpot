@@ -26,7 +26,7 @@ struct CameraSource: Identifiable, Hashable {
         case .iPhone: "Best choice: a sharp picture, and a flash"
         case .connected: "Works if it looks straight down at the table"
         case .builtIn: "Looks at you rather than at the table"
-        case .samples: "Pictures of a table full of bricks, to try it without a camera"
+        case .samples: "Pictures of bricks, to try it without a camera"
         }
     }
 }

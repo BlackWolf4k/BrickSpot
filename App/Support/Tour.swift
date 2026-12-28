@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// Drives the app from a script and photographs its windows, to check the interface without a person at the mouse.
 ///
-/// `BrickSpot -manual <pdf> -tour <folder> -script "page 62; point 0.3 0.4; wait 0.5; shot hover; click; burst switch 6; back"`
+/// `BrickSpot -manual <pdf> -tour <folder> -script "page 62; point 0.3 0.4; wait 0.5; shot hover; click; burst turn 6; page 63"`
 /// Points are shares of the window, from the top left.
 enum Tour {
     static var isWanted: Bool { Settings.argument("tour") != nil }
@@ -56,7 +56,7 @@ enum Tour {
             case "ready":
                 while model.reader?.pointer == nil { try? await Task.sleep(for: .seconds(0.05)) }
             case "page":
-                if let r = model.reader { r.show(r.layout.spreadNumber(ofPage: Int(number(1, or: 1)))) }
+                model.reader?.show(page: Int(number(1, or: 1)))
                 try? await Task.sleep(for: .seconds(0.7))
             case "turn": model.reader?.turn(by: Int(number(1, or: 1)))
             case "zoom":
@@ -69,12 +69,19 @@ enum Tour {
                 send(.leftMouseDown)
                 send(.leftMouseUp)
             case "ask": send(.rightMouseUp)
+            // `key 53` is Escape, 123 and 124 are the arrows.
+            case "key":
+                let code = Int(number(1, or: 53)), character = code == 53 ? "\u{1B}" : code == 123 ? "\u{F702}" : "\u{F703}"
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                                characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code)) { window.sendEvent(e) }
+                }
             case "wrong": model.correctTarget()
-            case "back": model.backToManual()
+            case "away": model.look(for: nil)
             case "import": model.importAgain()
             // The camera side: `source samples`, `find 4211043 2` as a step that needs two of them, `reach flashing`, `settle`, `tell`, `sample 1`, `rotate`
-            case "source": if let s = model.spotter.sources.all.first(where: { $0.id == words[1] || $0.name.lowercased().contains(words[1]) }) { model.spotter.choose(s) } else { print("tour: no source \(words[1])") }
-            case "find": if let target = target(words[1], words.count > 2 ? Int(words[2]) : nil, in: model.reader) { model.look(for: target, from: .center) } else { print("tour: no element \(words[1])") }
+            case "source": if let s = model.spotter.camera.sources.all.first(where: { $0.id == words[1] || $0.name.lowercased().contains(words[1]) }) { model.spotter.choose(s) } else { print("tour: no source \(words[1])") }
+            case "find": if let target = target(words[1], words.count > 2 ? Int(words[2]) : nil, in: model.reader) { model.look(for: target) } else { print("tour: no element \(words[1])") }
             case "reach":
                 let start = ContinuousClock.now
                 while String(describing: model.spotter.phase) != words[1], start.duration(to: .now) < .seconds(60) { try? await Task.sleep(for: .milliseconds(5)) }
@@ -82,22 +89,29 @@ enum Tour {
             case "settle":
                 let start = ContinuousClock.now
                 try? await Task.sleep(for: .milliseconds(30))
-                while ![.done, .choosing, .missing, .refused, .dark, .empty].contains(model.spotter.phase), start.duration(to: .now) < .seconds(number(1, or: 25)) { try? await Task.sleep(for: .milliseconds(10)) }
-                print("settled:", model.spotter.phase, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
+                func isSettled() -> Bool { model.spotter.camera.state == .live ? [.done, .dark, .empty].contains(model.spotter.phase) : model.spotter.camera.state != .waking }
+                while !isSettled(), start.duration(to: .now) < .seconds(number(1, or: 25)) { try? await Task.sleep(for: .milliseconds(10)) }
+                print("settled:", model.spotter.camera.state, model.spotter.phase, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
+            // Until everything the open page needs has been searched for
+            case "ahead":
+                let start = ContinuousClock.now
+                while !model.spotter.progress.isDone, start.duration(to: .now) < .seconds(number(1, or: 40)) { try? await Task.sleep(for: .milliseconds(10)) }
+                print("settled: page", model.reader?.page ?? 0, model.spotter.progress, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "tell":
                 let s = model.spotter
-                print("tell:", s.phase, "flashes", s.flashCount, "camera", s.standing, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
+                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
             case "rate":
-                guard let camera = model.spotter.feed as? LiveCamera else { break }
+                guard let camera = model.spotter.camera.feed as? LiveCamera else { break }
                 func work() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
                 let count = camera.frameCount, before = work(), start = ContinuousClock.now
                 try? await Task.sleep(for: .seconds(number(1, or: 8)))
                 let time = start.duration(to: .now) / .seconds(1), size = camera.device.activeFormat.formatDescription.dimensions
                 print("tell:", size.width, "x", size.height, String(format: "%.1f frames per second, %.1f %% of one core", Double(camera.frameCount - count) / time, (work() - before) / time * 100))
             // How the camera stands, which takes a while to find out: `stand 318 -0.016 0.009`, before the source is chosen but after the first `find`
-            case "stand": for id in ["samples"] + model.spotter.sources.all.map(\.id) { Settings.set([1442.1, 960, 720, number(2, or: 0), number(3, or: 0), -1, number(1, or: 318)], for: "Stand \(id)") }
+            case "stand": for id in ["samples"] + model.spotter.camera.sources.all.map(\.id) { Settings.set([1442.1, 960, 720, number(2, or: 0), number(3, or: 0), -1, number(1, or: 318)], for: "Stand \(id)") }
             case "sample": model.spotter.showSample(Int(number(1, or: 1)))
-            case "rotate": model.spotter.turnPicture()
+            case "gone": model.spotter.camera.close(for: ["missing": .missing, "refused": .refused, "resting": .resting][words.count > 1 ? words[1] : ""] ?? .waking)
+            case "rotate": model.spotter.camera.turnPicture()
             case "again": model.spotter.lookAgain()
             case "flash": model.spotter.usesFlash = number(1, or: 1) > 0
             // `take 0`: the first lit piece disappears; `arm`: somebody reaches in; `sample 0` brings everything back
@@ -105,8 +119,8 @@ enum Tour {
                 let lit = model.spotter.lights.filter { $0.state != .taken }, k = Int(number(1, or: 0))
                 guard lit.indices.contains(k) else { print("tour: no light \(k)"); break }
                 let xs = lit[k].outline.map { CGFloat($0.x) }, ys = lit[k].outline.map { CGFloat($0.y) }
-                (model.spotter.feed as? SampleFeed)?.paint(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
-            case "arm": (model.spotter.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
+                (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
+            case "arm": (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
             // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back; `deny 0` rejects a light, `reject` the last piece
             case "double":
                 pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5))
@@ -128,6 +142,11 @@ enum Tour {
             case "undo": model.spotter.withdrawReport()
             case "reject": model.spotter.rejectTaken()
             case "wait": try? await Task.sleep(for: .seconds(number(1, or: 0.5)))
+            case "speed":
+                // How fast this app is allowed to be right now: the same sums on one core and on eight, for work that somebody waits for and for the rest.
+                for (name, priority) in [("high", TaskPriority.high), ("utility", .utility)] {
+                    for n in [1, 8] { print("tell: speed", name, n, await Self.sums(n, priority)) }
+                }
             case "shot": await photograph(words.count > 1 ? words[1] : "shot", to: folder)
             case "burst":
                 for k in 0..<Int(number(2, or: 5)) {
@@ -140,6 +159,24 @@ enum Tour {
         NSApp.terminate(nil)
     }
 
+    /// Does the same sums `n` times at once; how long that takes, and which share of the work the fast cores did.
+    @concurrent private static func sums(_ n: Int, _ priority: TaskPriority) async -> String {
+        let start = ContinuousClock.now, before = usage()
+        await withTaskGroup(of: Int.self) { group in
+            for k in 0..<n { group.addTask(priority: priority) { (0..<4_000_000).reduce(k) { $0 &* 31 &+ $1 } } }
+            for await _ in group {}
+        }
+        let after = usage(), cycles = max(1, after.all &- before.all)
+        return "\(start.duration(to: .now).formatted(.units(allowed: [.milliseconds]))), \((after.fast &- before.fast) * 100 / cycles) % on fast cores"
+    }
+
+    /// Processor cycles that the app has used so far, and how many of them on the fast cores.
+    nonisolated private static func usage() -> (all: UInt64, fast: UInt64) {
+        var info = rusage_info_v6()
+        _ = withUnsafeMutablePointer(to: &info) { p in p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V6, $0) } }
+        return (info.ri_cycles, info.ri_pcycles)
+    }
+
     /// An element as if it had been clicked in the parts list, or in the box of a step that needs `count`.
     private static func target(_ number: String, _ count: Int?, in reader: Reader?) -> PieceTarget? {
         guard let reader, let pointer = reader.pointer, let element = pointer.index.elements.first(where: { $0.number == number }) else { return nil }
@@ -149,9 +186,9 @@ enum Tour {
         return nil
     }
 
-    private static func canvas(in view: NSView?) -> SpreadCanvas? {
+    private static func canvas(in view: NSView?) -> PageCanvas? {
         guard let view else { return nil }
-        return view as? SpreadCanvas ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        return view as? PageCanvas ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
     }
 
     /// Saves the window together with its popovers; an app may photograph its own windows without permission.

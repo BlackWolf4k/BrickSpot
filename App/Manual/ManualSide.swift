@@ -1,14 +1,14 @@
 import ManualKit
 import SwiftUI
 
-/// Just the manual. Everything else only shows up when the pointer asks for it.
+/// The left side of the window: one page of the manual. Everything else only shows up when the pointer asks for it.
 struct ManualSide: View {
     let reader: Reader
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        SpreadView(reader: reader, isActive: model.target == nil) { target, origin in model.look(for: target, from: origin) }
-            .overlay { GeometryReader { window in if let hover = reader.hover { PieceTag(hover: hover, window: window.size) } } }
+        PageView(reader: reader, picked: model.target?.hit) { model.look(for: $0) }
+            .overlay { GeometryReader { room in if let hover = reader.hover { PieceTag(hover: hover, room: room.size) } } }
             .overlay(alignment: .leading) { TurnHint(symbol: "chevron.left", isVisible: reader.turningSide == .left) }
             .overlay(alignment: .trailing) { TurnHint(symbol: "chevron.right", isVisible: reader.turningSide == .right) }
             .overlay(alignment: .bottom) { PageSlider(reader: reader) }
@@ -19,7 +19,7 @@ struct ManualSide: View {
 /// Name of the piece under the pointer.
 private struct PieceTag: View {
     let hover: Reader.Hover
-    let window: CGSize
+    let room: CGSize
 
     var body: some View {
         let isAbove = hover.rect.minY > 54
@@ -33,7 +33,7 @@ private struct PieceTag: View {
         .fixedSize()
         // A frame without size lets the tag grow away from the piece, whatever its length.
         .frame(width: 0, height: 0, alignment: isAbove ? .bottom : .top)
-        .position(x: min(max(hover.rect.midX, 120), window.width - 120), y: isAbove ? hover.rect.minY - 10 : min(hover.rect.maxY + 10, window.height - 50))
+        .position(x: min(max(hover.rect.midX, 120), room.width - 120), y: isAbove ? hover.rect.minY - 10 : min(hover.rect.maxY + 10, room.height - 50))
         .allowsHitTesting(false)
         .transition(.opacity)
     }
@@ -65,20 +65,20 @@ private struct PageSlider: View {
     var body: some View {
         let isVisible = reader.isNearBottom || isSliding || isOver
         HStack(spacing: 14) {
-            Text(reader.title(ofSpread: reader.spread))
+            Text(reader.title(ofPage: reader.page))
                 .fontWeight(.semibold)
                 .frame(width: 110, alignment: .leading)
-            Slider(value: Binding { Double(reader.spread) } set: { reader.show(Int($0.rounded())) }, in: 0...Double(max(1, reader.layout.spreadCount - 1))) { isSliding = $0 }
+            Slider(value: Binding { Double(reader.page) } set: { reader.show(page: Int($0.rounded())) }, in: 1...Double(max(2, reader.pages.pageCount))) { isSliding = $0 }
                 .controlSize(.small)
                 .accessibilityLabel("Page")
-            Text(reader.layout.spread(reader.spread).pages.map(String.init).joined(separator: "–") + " of \(reader.layout.pageCount)")
+            Text("\(reader.page) of \(reader.pages.pageCount)")
                 .foregroundStyle(.secondary)
-                .frame(width: 100, alignment: .trailing)
+                .frame(width: 80, alignment: .trailing)
         }
         .monospacedDigit()
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .frame(maxWidth: 640)
+        .frame(maxWidth: 560)
         .glassEffect(.regular, in: .capsule)
         .padding(14)
         .onHover { isOver = $0 }

@@ -2,43 +2,43 @@ import AppKit
 import ManualKit
 import SwiftUI
 
-/// Two facing pages that fill the window, with the piece under the pointer lit up.
-struct SpreadView: NSViewRepresentable {
+/// One page of the manual, as large as its side of the window allows, with the piece under the pointer lit up.
+struct PageView: NSViewRepresentable {
     let reader: Reader
-    /// False while something else covers the manual.
-    let isActive: Bool
-    /// A piece was picked; the point is a share of the window, from the top left.
-    let look: (PieceTarget, UnitPoint) -> Void
+    /// The piece the camera is looking for, which stays lit.
+    let picked: PiecePointer.Hit?
+    /// A piece was picked, or put away again.
+    let pick: (PieceTarget?) -> Void
 
-    func makeNSView(context: Context) -> SpreadCanvas { SpreadCanvas(reader: reader, look: look) }
+    func makeNSView(context: Context) -> PageCanvas { PageCanvas(reader: reader, onPick: pick) }
 
-    func updateNSView(_ canvas: SpreadCanvas, context: Context) {
-        canvas.show(reader.spread)
-        canvas.isActive = isActive
+    func updateNSView(_ canvas: PageCanvas, context: Context) {
+        canvas.show(page: reader.page)
+        canvas.keepLit(picked)
         canvas.obey(reader.zoomRequest)
         canvas.settle(reader.doubt)
     }
 }
 
-final class SpreadCanvas: NSView {
+final class PageCanvas: NSView {
     private let reader: Reader
-    private let look: (PieceTarget, UnitPoint) -> Void
+    private let onPick: (PieceTarget?) -> Void
 
-    /// Everything that moves and zooms together, laid out in page points with the spine in the middle.
-    private let book = CALayer()
-    /// The window left of the spine, behind the pages.
-    private let leftSide = CALayer()
-    private let leftPage = CALayer()
-    private let rightPage = CALayer()
-    private let fold = CAGradientLayer()
-    private let mark = PieceMark()
-    private var flipper: CATransformLayer?
+    /// Everything that moves and zooms together, laid out in page points.
+    private let sheet = CALayer()
+    private let print = CALayer()
+    private let mark = PieceMark(fill: 0.42)
+    /// Stays on the piece the camera is looking for.
+    private let keeper = PieceMark(fill: 0.3)
+    /// The page that is being turned.
+    private var turning: (layer: CALayer, landing: CGImage)?
 
-    private var shown = -1
+    private var shown = 0
     private var zoom: CGFloat = 1
-    /// The point of the book in the middle of the view.
+    /// The point of the page in the middle of the view.
     private var focus = CGPoint.zero
     private var hit: PiecePointer.Hit?
+    private var kept: PiecePointer.Hit?
     private var pressed: CGPoint?
     private var isDragging = false
     private var swiped: CGFloat = 0
@@ -50,46 +50,28 @@ final class SpreadCanvas: NSView {
     private var sharpening: Task<Void, Never>?
     private var chooser: NSPopover?
 
-    var isActive = true {
-        didSet {
-            guard isActive != oldValue else { return }
-            if isActive { window?.makeFirstResponder(self) } else { stopTagging() }
-        }
-    }
+    private var size: CGSize { reader.pages.pageSize }
 
-    private var page: CGSize { reader.pages.pageSize }
-
-    init(reader: Reader, look: @escaping (PieceTarget, UnitPoint) -> Void) {
+    init(reader: Reader, onPick: @escaping (PieceTarget?) -> Void) {
         self.reader = reader
-        self.look = look
+        self.onPick = onPick
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         layer?.masksToBounds = true
 
-        book.anchorPoint = .zero
-        book.bounds = CGRect(x: 0, y: 0, width: page.width * 2, height: page.height)
+        sheet.anchorPoint = .zero
+        sheet.bounds = CGRect(origin: .zero, size: size)
         // Gives turning pages depth.
-        book.sublayerTransform.m34 = -1 / (page.width * 5)
-        for (sheet, x) in [(leftPage, 0), (rightPage, page.width)] {
-            sheet.frame = CGRect(x: x, y: 0, width: page.width, height: page.height)
-            sheet.contentsGravity = .resize
-            sheet.minificationFilter = .trilinear
-            book.addSublayer(sheet)
-        }
-        // Longer than the pages, so that it also crosses the margin above and below them.
-        fold.frame = CGRect(x: page.width * 0.94, y: -page.height, width: page.width * 0.12, height: page.height * 3)
-        fold.startPoint = CGPoint(x: 0, y: 0.5)
-        fold.endPoint = CGPoint(x: 1, y: 0.5)
-        fold.colors = [0, 0.04, 0.17, 0.04, 0].map { CGColor(gray: 0, alpha: $0) }
-        fold.locations = [0, 0.3, 0.5, 0.7, 1]
-        book.addSublayer(fold)
-        book.addSublayer(mark.layer)
-        layer?.addSublayer(leftSide)
-        layer?.addSublayer(book)
+        sheet.sublayerTransform.m34 = -1 / (size.width * 5)
+        print.frame = sheet.bounds
+        print.contentsGravity = .resize
+        print.minificationFilter = .trilinear
+        for l in [print, keeper.layer, mark.layer] { sheet.addSublayer(l) }
+        layer?.addSublayer(sheet)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        reader.pages.paintThumbnails()
+        reader.pages.paintThumbnails(around: reader.page)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -122,197 +104,148 @@ final class SpreadCanvas: NSView {
 
     /// View points per page point. A whole number of pixels per page keeps lines crisp.
     private var scale: CGFloat {
-        let fit = min(bounds.width / (page.width * 2), bounds.height / page.height)
-        return max(1, (page.width * fit * zoom * pixels).rounded(.down)) / (page.width * pixels)
+        let fit = min(bounds.width / size.width, bounds.height / size.height)
+        return max(1, (size.width * fit * zoom * pixels).rounded(.down)) / (size.width * pixels)
     }
 
-    /// The part of the book that has pages: everything, or one half for the covers.
-    private var printed: CGRect {
-        let spread = reader.layout.spread(max(0, shown))
-        guard spread.isSingle else { return CGRect(x: 0, y: 0, width: page.width * 2, height: page.height) }
-        return CGRect(x: spread.right != nil ? page.width : 0, y: 0, width: page.width, height: page.height)
-    }
-
-    /// Applies zoom and position, keeping the pages inside the window.
+    /// Applies zoom and position, keeping the page inside the view.
     private func place(animated: Bool = false) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let k = scale, room = CGSize(width: bounds.width / k, height: bounds.height / k), area = printed
-        func settle(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat, _ size: CGFloat) -> CGFloat {
-            size >= high - low - 0.5 ? (low + high) / 2 : min(max(v, low + size / 2), high - size / 2)
-        }
-        focus = CGPoint(x: settle(focus.x, area.minX, area.maxX, room.width), y: settle(focus.y, area.minY, area.maxY, room.height))
+        let k = scale, room = CGSize(width: bounds.width / k, height: bounds.height / k)
+        func settle(_ v: CGFloat, _ length: CGFloat, _ room: CGFloat) -> CGFloat { room >= length - 0.5 ? length / 2 : min(max(v, room / 2), length - room / 2) }
+        focus = CGPoint(x: settle(focus.x, size.width, room.width), y: settle(focus.y, size.height, room.height))
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.22)
-        book.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
-        book.position = CGPoint(x: ((bounds.midX - focus.x * k) * pixels).rounded() / pixels, y: ((bounds.midY - focus.y * k) * pixels).rounded() / pixels)
-        leftSide.frame = CGRect(x: 0, y: 0, width: max(0, book.position.x + page.width * k), height: bounds.height)
+        sheet.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
+        sheet.position = CGPoint(x: ((bounds.midX - focus.x * k) * pixels).rounded() / pixels, y: ((bounds.midY - focus.y * k) * pixels).rounded() / pixels)
         mark.scale = k
+        keeper.scale = k
         CATransaction.commit()
     }
 
-    private func bookPoint(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - book.position.x) / scale, y: (p.y - book.position.y) / scale) }
+    private func sheetPoint(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - sheet.position.x) / scale, y: (p.y - sheet.position.y) / scale) }
 
-    /// Page number and position on it, in the PDF's own coordinates.
-    private func pagePoint(_ p: CGPoint) -> (page: Int, point: CGPoint)? {
-        let b = bookPoint(p), spread = reader.layout.spread(max(0, shown)), isRight = b.x >= page.width
-        guard b.x >= 0, b.y >= 0, b.x < page.width * 2, b.y < page.height, let number = isRight ? spread.right : spread.left else { return nil }
-        let box = reader.pages.box(of: number)
-        return (number, CGPoint(x: b.x - (isRight ? page.width : 0) + box.minX, y: b.y + box.minY))
-    }
-
-    private func bookTransform(ofPage number: Int) -> CGAffineTransform {
-        let box = reader.pages.box(of: number)
-        return CGAffineTransform(translationX: (number % 2 == 1 ? page.width : 0) - box.minX, y: -box.minY)
+    /// Position on the page in the PDF's own coordinates; nothing beside it.
+    private func pagePoint(_ p: CGPoint) -> CGPoint? {
+        let s = sheetPoint(p), box = reader.pages.box(of: shown)
+        return CGRect(origin: .zero, size: size).contains(s) ? CGPoint(x: s.x + box.minX, y: s.y + box.minY) : nil
     }
 
     // MARK: Pages
 
-    func show(_ number: Int) {
+    func show(page number: Int) {
         guard number != shown else { return }
-        finishFlip()
-        let old = shown, from = reader.layout.spread(max(0, old)), to = reader.layout.spread(number)
+        land()
+        let old = shown
         shown = number
         clearHit()
+        keepLit(nil)
         chooser?.close()
-        setAccessibilityLabel("Manual, \(reader.title(ofSpread: number))")
+        setAccessibilityLabel("Manual, \(reader.title(ofPage: number))")
 
-        let turnsOnePage = old >= 0 && abs(number - old) == 1 && !from.isSingle && !to.isSingle && zoom == 1 && window != nil
-        if turnsOnePage, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let next = pictures(of: to) {
-            flip(forward: number > old, to: next)
+        if old > 0, abs(number - old) == 1, zoom == 1, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let next = best(number)?.image, print.contents != nil {
+            turn(forward: number > old, to: next)
         } else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            leftPage.contents = to.left.flatMap { best($0)?.image }
-            rightPage.contents = to.right.flatMap { best($0)?.image }
+            print.contents = best(number)?.image
             CATransaction.commit()
         }
-        fold.isHidden = to.isSingle
-        leftPage.isHidden = to.left == nil
-        rightPage.isHidden = to.right == nil
         place()
         paintBackdrop()
         sharpen()
     }
 
-    private var pageWidth: Int { min(3600, Int((page.width * scale * pixels).rounded())) }
+    private var pixelWidth: Int { min(3600, Int((size.width * scale * pixels).rounded())) }
 
     /// The sharpest version of a page that needs no waiting.
-    private func best(_ number: Int) -> PageStore.Painted? { reader.pages.ready(number, width: pageWidth) ?? reader.pages.thumbnail(number) }
+    private func best(_ number: Int) -> PageStore.Painted? { reader.pages.ready(number, width: pixelWidth) ?? reader.pages.thumbnail(number) }
 
-    private func pictures(of spread: BookLayout.Spread) -> (left: CGImage, right: CGImage)? {
-        guard let l = spread.left.flatMap(best), let r = spread.right.flatMap(best) else { return nil }
-        return (l.image, r.image)
-    }
-
-    /// Paints the visible pages at screen resolution, then the neighbours, so that turning a page never waits.
+    /// Paints the open page at screen resolution, then the ones next to it, so that turning a page never waits.
     private func sharpen(after delay: Double = 0) {
         sharpening?.cancel()
-        guard shown >= 0, bounds.width > 0 else { return }
+        guard shown > 0, bounds.width > 0 else { return }
         sharpening = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             guard let self, !Task.isCancelled else { return }
-            let width = pageWidth, number = shown, spread = reader.layout.spread(number), pages = reader.pages
-            async let left = pages.paint(optional: spread.left, width: width)
-            async let right = pages.paint(optional: spread.right, width: width)
-            let (l, r) = await (left, right)
+            let width = pixelWidth, number = shown, pages = reader.pages, painted = await pages.paint(number, width: width)
             guard !Task.isCancelled, number == shown else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            if flipper == nil {
-                if let l { leftPage.contents = l.image }
-                if let r { rightPage.contents = r.image }
+            if turning == nil, let painted {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                print.contents = painted.image
+                CATransaction.commit()
             }
-            CATransaction.commit()
             paintBackdrop()
             guard zoom == 1 else { return }
-            for n in [number + 1, number - 1] where n >= 0 && n < reader.layout.spreadCount {
-                for p in reader.layout.spread(n).pages where !Task.isCancelled { _ = await pages.paint(p, width: width) }
-            }
+            for n in [number + 1, number - 1] where n >= 1 && n <= pages.pageCount && !Task.isCancelled { _ = await pages.paint(n, width: width) }
         }
     }
 
-    /// The window around the pages takes the edge colour of the page next to it, so the manual seems to fill it.
+    /// What is left around the page takes the colour of its edge, so the manual seems to fill its side of the window.
     private func paintBackdrop() {
-        let spread = reader.layout.spread(max(0, shown)), left = spread.left.flatMap { best($0)?.edge }, right = spread.right.flatMap { best($0)?.edge }
-        guard let color = right ?? left else { return }
+        guard let color = best(shown)?.edge else { return }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
         layer?.backgroundColor = color
-        leftSide.backgroundColor = left ?? color
         CATransaction.commit()
     }
 
     // MARK: Turning a page
 
-    private func flip(forward: Bool, to next: (left: CGImage, right: CGImage)) {
-        let sheet = CATransformLayer(), size = CGRect(origin: .zero, size: page)
-        sheet.bounds = size
-        sheet.anchorPoint = CGPoint(x: forward ? 0 : 1, y: 0.5)
-        sheet.position = CGPoint(x: page.width, y: page.height / 2)
-        func face(_ contents: Any?, turned: Bool) -> (CALayer, CALayer) {
-            let face = CALayer(), shade = CALayer()
-            face.frame = size
-            face.contents = contents
-            face.isDoubleSided = false
-            if turned { face.transform = CATransform3DMakeRotation(.pi, 0, 1, 0) }
-            shade.frame = size
-            shade.backgroundColor = CGColor(gray: 0, alpha: 1)
-            shade.opacity = 0
-            face.addSublayer(shade)
-            return (face, shade)
-        }
-        let (front, frontShade) = face(forward ? rightPage.contents : leftPage.contents, turned: false)
-        let (back, backShade) = face(forward ? next.left : next.right, turned: true)
-        sheet.sublayers = [back, front]
+    /// Like in a ring binder: a page swings around its left edge, until it is out of sight or lies flat.
+    private func turn(forward: Bool, to next: CGImage) {
+        let flying = CALayer(), shade = CALayer()
+        flying.bounds = CGRect(origin: .zero, size: size)
+        flying.anchorPoint = CGPoint(x: 0, y: 0.5)
+        flying.position = CGPoint(x: 0, y: size.height / 2)
+        flying.contents = forward ? print.contents : next
+        flying.contentsGravity = .resize
+        flying.minificationFilter = .trilinear
+        shade.frame = flying.bounds
+        shade.backgroundColor = CGColor(gray: 0, alpha: 1)
+        shade.opacity = 0
+        flying.addSublayer(shade)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // The page that comes into view lies underneath from the start; the other half is covered at the end.
-        if forward { rightPage.contents = next.right } else { leftPage.contents = next.left }
-        book.insertSublayer(sheet, below: mark.layer)
-        flipper = sheet
+        // Going forward, the new page lies underneath from the start; going back, it covers the old one in the end.
+        if forward { print.contents = next }
+        sheet.insertSublayer(flying, above: print)
+        turning = (flying, next)
         CATransaction.commit()
 
-        let duration = 0.34, timing = CAMediaTimingFunction(controlPoints: 0.4, 0.05, 0.25, 1)
-        let turn = CABasicAnimation(keyPath: "transform.rotation.y")
-        turn.fromValue = 0
-        turn.toValue = forward ? -Double.pi : Double.pi
-        func darken(_ from: Float, _ to: Float) -> CABasicAnimation {
-            let a = CABasicAnimation(keyPath: "opacity")
-            a.fromValue = from
-            a.toValue = to
+        func animation(_ path: String, _ flat: Double, _ upright: Double) -> CABasicAnimation {
+            let a = CABasicAnimation(keyPath: path)
+            a.fromValue = forward ? flat : upright
+            a.toValue = forward ? upright : flat
+            a.duration = 0.26
+            a.timingFunction = forward ? CAMediaTimingFunction(controlPoints: 0.45, 0.05, 0.8, 0.7) : CAMediaTimingFunction(controlPoints: 0.2, 0.3, 0.3, 1)
+            a.fillMode = .forwards
+            a.isRemovedOnCompletion = false
             return a
         }
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self, weak sheet] in
-            MainActor.assumeIsolated { if let self, let sheet, self.flipper === sheet { self.finishFlip() } }
+        CATransaction.setCompletionBlock { [weak self, weak flying] in
+            MainActor.assumeIsolated { if let self, let flying, self.turning?.layer === flying { self.land() } }
         }
-        for (layer, animation) in [(sheet as CALayer, turn), (frontShade, darken(0, 0.35)), (backShade, darken(0.35, 0))] {
-            animation.duration = duration
-            animation.timingFunction = timing
-            animation.fillMode = .forwards
-            animation.isRemovedOnCompletion = false
-            layer.add(animation, forKey: "turn")
-        }
+        flying.add(animation("transform.rotation.y", 0, -.pi / 2), forKey: "turn")
+        shade.add(animation("opacity", 0, 0.4), forKey: "turn")
         CATransaction.commit()
-        landing = next
     }
 
-    private var landing: (left: CGImage, right: CGImage)?
-
-    private func finishFlip() {
-        guard let sheet = flipper, let next = landing else { return }
+    /// Ends the turn of a page.
+    private func land() {
+        guard let (flying, landing) = turning else { return }
+        turning = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        leftPage.contents = next.left
-        rightPage.contents = next.right
-        sheet.removeFromSuperlayer()
+        print.contents = landing
+        flying.removeFromSuperlayer()
         CATransaction.commit()
-        flipper = nil
-        landing = nil
         sharpen()
-        if let window, isActive { track(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        if let window { track(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
     }
 
     // MARK: Zoom
@@ -324,7 +257,7 @@ final class SpreadCanvas: NSView {
     }
 
     private func zoom(to wanted: CGFloat, around p: CGPoint, animated: Bool = false) {
-        let fixed = bookPoint(p)
+        let fixed = sheetPoint(p)
         zoom = min(max(wanted, 1), 7)
         if zoom < 1.02 { zoom = 1 }
         let k = scale
@@ -334,18 +267,11 @@ final class SpreadCanvas: NSView {
         updateTag()
     }
 
-    override func magnify(with event: NSEvent) {
-        guard isActive else { return }
-        zoom(to: zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil))
-    }
+    override func magnify(with event: NSEvent) { zoom(to: zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil)) }
 
-    override func smartMagnify(with event: NSEvent) {
-        guard isActive else { return }
-        zoom(to: zoom > 1 ? 1 : 2.5, around: convert(event.locationInWindow, from: nil), animated: true)
-    }
+    override func smartMagnify(with event: NSEvent) { zoom(to: zoom > 1 ? 1 : 2.5, around: convert(event.locationInWindow, from: nil), animated: true) }
 
     override func scrollWheel(with event: NSEvent) {
-        guard isActive else { return }
         if zoom > 1 {
             focus.x -= event.scrollingDeltaX / scale
             focus.y += event.scrollingDeltaY / scale
@@ -367,19 +293,20 @@ final class SpreadCanvas: NSView {
         }
     }
 
-    override func swipe(with event: NSEvent) {
-        if isActive, event.deltaX != 0 { reader.turn(by: event.deltaX < 0 ? 1 : -1) }
-    }
+    override func swipe(with event: NSEvent) { if event.deltaX != 0 { reader.turn(by: event.deltaX < 0 ? 1 : -1) } }
 
     override func keyDown(with event: NSEvent) {
-        guard isActive else { return super.keyDown(with: event) }
         switch event.specialKey {
         case .rightArrow, .downArrow, .pageDown: reader.turn(by: 1)
         case .leftArrow, .upArrow, .pageUp: reader.turn(by: -1)
-        case .home: reader.show(0)
-        case .end: reader.show(reader.layout.spreadCount - 1)
+        case .home: reader.show(page: 1)
+        case .end: reader.show(page: reader.pages.pageCount)
         default:
-            if event.charactersIgnoringModifiers == " " { reader.turn(by: event.modifierFlags.contains(.shift) ? -1 : 1) } else { super.keyDown(with: event) }
+            switch event.charactersIgnoringModifiers {
+            case " ": reader.turn(by: event.modifierFlags.contains(.shift) ? -1 : 1)
+            case "\u{1B}" where kept != nil: onPick(nil)
+            default: super.keyDown(with: event)
+            }
         }
     }
 
@@ -397,38 +324,51 @@ final class SpreadCanvas: NSView {
         if chooser == nil { clearHit() }
         reader.turningSide = nil
         reader.isNearBottom = false
+        NSCursor.arrow.set()
     }
 
     override func cursorUpdate(with event: NSEvent) { setCursor() }
 
     private func setCursor() {
-        guard isActive else { return }
         if isDragging { NSCursor.closedHand.set() } else if hit != nil || reader.turningSide != nil { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
     }
 
     func track(_ p: CGPoint) {
         // The piece in question stays lit while the user chooses what it is.
-        guard isActive, chooser == nil, bounds.contains(p), flipper == nil else { return }
-        let found = pagePoint(p).flatMap { reader.pointer?.hit(at: $0.point, page: $0.page, slack: 1.5 / max(1, zoom)) }
+        guard chooser == nil, bounds.contains(p), turning == nil else { return }
+        let found = pagePoint(p).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: 1.5 / max(1, zoom)) }
         if found != hit {
             hit = found
             stopTagging()
-            if let found {
-                mark.show(outline(found))
+            light()
+            if found != nil {
                 tagging = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(0.3))
                     if !Task.isCancelled { self?.updateTag(force: true) }
                 }
-            } else { mark.show(nil) }
+            }
         }
-        let edge: Reader.Side? = found != nil || zoom > 1 ? nil : p.x < 60 && shown > 0 ? .left : p.x > bounds.width - 60 && shown < reader.layout.spreadCount - 1 ? .right : nil
+        let edge: Reader.Side? = found != nil || zoom > 1 ? nil : p.x < 60 && shown > 1 ? .left : p.x > bounds.width - 60 && shown < reader.pages.pageCount ? .right : nil
         if reader.turningSide != edge { reader.turningSide = edge }
         if reader.isNearBottom != (p.y < 72) { reader.isNearBottom = p.y < 72 }
         setCursor()
     }
 
+    /// Lights up the piece under the pointer, unless it is lit already because the camera is looking for it.
+    private func light() { mark.show(hit == kept ? nil : hit.flatMap(outline)) }
+
+    /// Keeps a piece lit, for as long as the camera is looking for it.
+    func keepLit(_ piece: PiecePointer.Hit?) {
+        let new = piece?.page == shown ? piece : nil
+        guard new != kept else { return }
+        kept = new
+        keeper.show(new.flatMap(outline))
+        light()
+    }
+
     private func outline(_ hit: PiecePointer.Hit) -> CGPath? {
-        var t = bookTransform(ofPage: hit.page)
+        let box = reader.pages.box(of: hit.page)
+        var t = CGAffineTransform(translationX: -box.minX, y: -box.minY)
         return reader.pointer?.outline(of: hit).copy(using: &t)
     }
 
@@ -443,21 +383,20 @@ final class SpreadCanvas: NSView {
         if reader.hover != nil { reader.hover = nil }
     }
 
-    /// Where the marked piece is in the view.
-    private var markedRect: CGRect? {
-        guard let box = mark.path?.boundingBoxOfPath, !box.isNull else { return nil }
-        return CGRect(x: box.minX * scale + book.position.x, y: box.minY * scale + book.position.y, width: box.width * scale, height: box.height * scale)
+    /// Where a piece is in the view.
+    private func rect(of hit: PiecePointer.Hit) -> CGRect? {
+        guard let box = outline(hit)?.boundingBoxOfPath, !box.isNull else { return nil }
+        return CGRect(x: box.minX * scale + sheet.position.x, y: box.minY * scale + sheet.position.y, width: box.width * scale, height: box.height * scale)
     }
 
     private func updateTag(force: Bool = false) {
-        guard force || reader.hover != nil, let hit, let r = markedRect else { return }
+        guard force || reader.hover != nil, let hit, let r = rect(of: hit) else { return }
         let element = reader.element(of: hit)
         reader.hover = Reader.Hover(title: element?.name ?? "One of \(hit.candidates.count) pieces", detail: element.map { $0.number } ?? "Click to choose",
                                     rect: CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height))
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isActive else { return }
         window?.makeFirstResponder(self)
         pressed = convert(event.locationInWindow, from: nil)
         isDragging = false
@@ -465,7 +404,7 @@ final class SpreadCanvas: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isActive, let start = pressed else { return }
+        guard let start = pressed else { return }
         let p = convert(event.locationInWindow, from: nil)
         if !isDragging, hypot(p.x - start.x, p.y - start.y) < 4 { return }
         isDragging = true
@@ -479,40 +418,37 @@ final class SpreadCanvas: NSView {
 
     override func mouseUp(with event: NSEvent) {
         defer { pressed = nil; isDragging = false; setCursor() }
-        guard isActive, pressed != nil, !isDragging else { return }
-        if let hit, event.modifierFlags.contains(.control) { ask(about: hit) } else if let hit { pick(hit) } else if let side = reader.turningSide { reader.turn(by: side == .right ? 1 : -1) }
+        guard pressed != nil, !isDragging else { return }
+        if let hit { if event.modifierFlags.contains(.control) { ask(about: hit) } else { pick(hit) } }
+        else if let side = reader.turningSide { reader.turn(by: side == .right ? 1 : -1) }
+        else if kept != nil { onPick(nil) }
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        guard isActive else { return }
         track(convert(event.locationInWindow, from: nil))
         if let hit { ask(about: hit) }
     }
 
     // MARK: Picking
 
-    func pick(_ hit: PiecePointer.Hit) {
-        guard let r = markedRect else { return }
-        if let element = reader.element(of: hit) { go(to: element, hit, from: r) } else { ask(about: hit) }
-    }
+    func pick(_ hit: PiecePointer.Hit) { if let element = reader.element(of: hit) { go(to: element, hit) } else { ask(about: hit) } }
 
-    /// Asks again about a piece that was taken for the wrong part, as soon as the manual is in view.
+    /// Asks again about a piece that was taken for the wrong part.
     func settle(_ doubt: Reader.Doubt) {
         guard doubt != settled else { return }
         settled = doubt
-        guard let about = doubt.hit else { return }
+        guard let about = doubt.hit, about.page == shown else { return }
+        // Not in the middle of an update of the window.
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.4))
-            guard let self, isActive, reader.layout.spread(max(0, shown)).pages.contains(about.page) else { return }
-            hit = about
-            mark.show(outline(about))
-            ask(about: about)
+            self?.hit = about
+            self?.light()
+            self?.ask(about: about)
         }
     }
 
     /// Lets the user say which part a piece is. The printed parts boxes leave no doubt.
     private func ask(about hit: PiecePointer.Hit) {
-        guard let r = markedRect, let pointer = reader.pointer else { return }
+        guard let r = rect(of: hit), let pointer = reader.pointer else { return }
         guard hit.identity != nil else { return pick(hit) }
         stopTagging()
         chooser?.close()
@@ -522,7 +458,7 @@ final class SpreadCanvas: NSView {
             popover?.close()
             guard let self else { return }
             reader.remember(element, for: hit)
-            go(to: element, hit, from: r)
+            go(to: element, hit)
         })
         content.sizingOptions = .preferredContentSize
         popover.contentViewController = content
@@ -531,18 +467,19 @@ final class SpreadCanvas: NSView {
         chooser = popover
     }
 
-    private func go(to element: ManualIndex.Element, _ hit: PiecePointer.Hit, from r: CGRect) {
+    private func go(to element: ManualIndex.Element, _ hit: PiecePointer.Hit) {
         stopTagging()
-        mark.flash()
-        look(reader.target(element, from: hit), UnitPoint(x: r.midX / bounds.width, y: 1 - r.midY / bounds.height))
+        onPick(reader.target(element, from: hit))
+        keepLit(hit)
+        keeper.flash()
     }
 }
 
-extension SpreadCanvas: NSPopoverDelegate {
+extension PageCanvas: NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         guard notification.object as? NSPopover === chooser else { return }
         chooser = nil
-        guard isActive, let window else { return }
+        guard let window else { return }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         if bounds.contains(p) { track(p) } else { clearHit() }
     }
@@ -553,7 +490,6 @@ final class PieceMark {
     let layer = CALayer()
     private let rim = CAShapeLayer()
     private let line = CAShapeLayer()
-    private(set) var path: CGPath?
 
     /// Screen points per page point, to keep the border equally wide at any zoom.
     var scale: CGFloat = 1 {
@@ -564,10 +500,11 @@ final class PieceMark {
         }
     }
 
-    init() {
+    /// `fill` is how strongly it covers the piece.
+    init(fill: CGFloat) {
         rim.fillColor = nil
         rim.strokeColor = CGColor(gray: 0, alpha: 0.4)
-        line.fillColor = Theme.highlightNS.withAlphaComponent(0.42).cgColor
+        line.fillColor = Theme.highlightNS.withAlphaComponent(fill).cgColor
         line.strokeColor = Theme.highlightNS.blended(withFraction: 0.35, of: .white)?.cgColor
         line.shadowColor = Theme.highlightNS.cgColor
         line.shadowOpacity = 0.9
@@ -580,7 +517,6 @@ final class PieceMark {
     }
 
     func show(_ new: CGPath?) {
-        path = new
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let new { rim.path = new; line.path = new }

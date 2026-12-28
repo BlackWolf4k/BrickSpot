@@ -25,8 +25,9 @@ struct LightsView: View {
 
     var body: some View {
         ZStack {
-            Veil(outlines: lights.filter { $0.state != .taken }.map { $0.outline.map(picture.point) })
-                .fill(.black.opacity(lights.isEmpty ? 0 : 0.32), style: FillStyle(eoFill: true))
+            let lit = lights.filter { $0.state != .taken }
+            Veil(outlines: lit.map { $0.outline.map(picture.point) })
+                .fill(.black.opacity(lit.isEmpty ? 0 : 0.32), style: FillStyle(eoFill: true))
                 .animation(.easeOut(duration: 0.25), value: lights)
             ForEach(lights) { light in
                 LitPiece(light: light, outline: light.outline.map(picture.point), middle: picture.point(at: light.middle))
@@ -67,6 +68,8 @@ private struct LitPiece: View {
     let outline: [CGPoint], middle: CGPoint
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var isOn = false
+    /// The check mark of a piece that was taken has been seen.
+    @State private var isOver = false
 
     var body: some View {
         let xs = outline.map(\.x), ys = outline.map(\.y), size = max((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
@@ -94,10 +97,14 @@ private struct LitPiece: View {
                 .foregroundStyle(.black.opacity(0.8), Theme.highlight)
                 .shadow(color: .black.opacity(0.4), radius: 8)
                 .scaleEffect(isTaken ? 1 : 0.3)
-                .opacity(isTaken ? 1 : 0)
+                .opacity(isTaken && !isOver ? 1 : 0)
                 .position(middle)
         }
         .animation(.bouncy(duration: 0.35), value: light.state)
+        .task(id: isTaken) {
+            guard isTaken, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            withAnimation(.easeOut(duration: 0.6)) { isOver = true }
+        }
         // The ring closes in on the piece, which leads the eye there.
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { isOn = true } }
         .accessibilityHidden(true)

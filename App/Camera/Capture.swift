@@ -5,6 +5,8 @@ nonisolated enum Capture {
     static let width = 1920, height = 1440
     /// The picture only has to look smooth, because single frames are searched, and only when something changed.
     static let framesPerSecond = 24.0
-    /// Pauses between two glances at the live picture that notice when a piece is taken.
+    /// Pauses between two glances at the live picture that notice when something on the table changes.
     static let glancePause = Duration.milliseconds(160)
+    /// The camera rests when no piece was picked, no page turned and nothing moved on the table for so long; sooner if the window is out of sight.
+    static let restsAfter = Duration.seconds(600), restsUnseenAfter = Duration.seconds(180)
 }

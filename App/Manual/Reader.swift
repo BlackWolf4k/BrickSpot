@@ -1,10 +1,10 @@
 import ManualKit
 import SwiftUI
 
-/// The open manual: which pages are showing, how close, and what is under the pointer.
+/// The open manual: which page is showing, how close, and what is under the pointer.
 @Observable
 final class Reader {
-    /// What the pointer rests on, in window coordinates with the origin at the top left.
+    /// What the pointer rests on, in coordinates of the manual's side with the origin at the top left.
     struct Hover: Equatable {
         let title: String
         let detail: String
@@ -15,21 +15,21 @@ final class Reader {
 
     let url: URL
     let pages: PageStore
-    let layout: BookLayout
     private(set) var pointer: PiecePointer?
-    private(set) var spread = 0
+    /// Number of the open page, starting at 1.
+    private(set) var page = 1
     /// Requests for the canvas, which owns the exact zoom and position.
     private(set) var zoomRequest = ZoomRequest()
 
     var hover: Hover?
-    /// The window edge the pointer is at, where a click turns the page.
+    /// The edge of the page the pointer is at, where a click turns it.
     var turningSide: Side?
     /// Shows the page slider.
     var isNearBottom = false
 
     struct ZoomRequest: Equatable { var count = 0, factor: CGFloat = 1 }
 
-    /// A piece that turned out to be something else, to be asked about once the manual is back in front.
+    /// A piece that turned out to be something else, to be asked about.
     private(set) var doubt = Doubt()
 
     struct Doubt: Equatable { var count = 0, hit: PiecePointer.Hit? }
@@ -40,8 +40,7 @@ final class Reader {
     init(url: URL, pages: PageStore) {
         self.url = url
         self.pages = pages
-        layout = BookLayout(pageCount: pages.pageCount)
-        spread = layout.spreadNumber(ofPage: Settings.value(Self.pageKey(url)) ?? 1)
+        page = min(max(1, Settings.value(Self.pageKey(url)) ?? 1), max(1, pages.pageCount))
     }
 
     func use(_ index: ManualIndex) {
@@ -53,31 +52,33 @@ final class Reader {
 
     // MARK: Pages
 
-    func turn(by n: Int) { show(spread + n) }
+    func turn(by n: Int) { show(page: page + n) }
 
-    func show(_ number: Int) {
-        let next = min(max(0, number), layout.spreadCount - 1)
-        guard next != spread else { return }
-        spread = next
+    func show(page number: Int) {
+        let next = min(max(1, number), max(1, pages.pageCount))
+        guard next != page else { return }
+        page = next
         hover = nil
-        if let page = layout.spread(next).pages.first { Settings.set(page, for: Self.pageKey(url)) }
+        Settings.set(page, for: Self.pageKey(url))
     }
 
-    func goToFirstStep() { if let p = firstBuildPage { show(layout.spreadNumber(ofPage: p)) } }
-    func goToPartsList() { if let p = partsListPage { show(layout.spreadNumber(ofPage: p)) } }
+    func goToFirstStep() { if let p = firstBuildPage { show(page: p) } }
+    func goToPartsList() { if let p = partsListPage { show(page: p) } }
 
     var firstBuildPage: Int? { pointer?.index.pages.filter { !$0.value.drawings.isEmpty }.keys.min() }
     var partsListPage: Int? { pointer?.index.pages.filter { $0.value.spots.contains { $0.step == nil } }.keys.min() }
 
-    /// "Steps 62–64" for the pages of a spread, or the page numbers where nothing is built.
-    func title(ofSpread n: Int) -> String {
-        let numbers = layout.spread(n).pages
-        let steps = numbers.flatMap { pointer?.index.pages[$0]?.drawings.map(\.step) ?? [] }
-        if let low = steps.min(), let high = steps.max(), low > 0 { return low == high ? "Step \(low)" : "Steps \(low)–\(high)" }
-        return numbers.count == 2 ? "Pages \(numbers[0])–\(numbers[1])" : "Page \(numbers.first ?? 1)"
+    /// What the steps on the open page take; nothing until the pieces of the manual are known.
+    var needs: [ManualIndex.Need]? { pointer?.index.needs(ofPage: page) }
+
+    /// "Steps 62–64", or the page number where nothing is built.
+    func title(ofPage number: Int) -> String {
+        let steps = pointer?.index.pages[number]?.drawings.map(\.step) ?? []
+        guard let low = steps.min(), let high = steps.max(), low > 0 else { return "Page \(number)" }
+        return low == high ? "Step \(low)" : "Steps \(low)–\(high)"
     }
 
-    /// Zero fits the pages to the window.
+    /// Zero fits the page to the window.
     func zoom(by factor: CGFloat) { zoomRequest = ZoomRequest(count: zoomRequest.count + 1, factor: factor) }
 
     // MARK: Pieces

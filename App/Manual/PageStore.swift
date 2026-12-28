@@ -53,24 +53,23 @@ nonisolated final class PageStore: @unchecked Sendable {
         }
     }
 
-    func paint(optional page: Int?, width: Int) async -> Painted? {
-        guard let page else { return nil }
-        return await paint(page, width: width)
-    }
-
     // MARK: Thumbnails
 
     private static let thumbnailWidth = 360
     private var thumbnails: [Int: Painted] = [:]
     private var hasThumbnails = false
 
-    /// Small versions of all pages, so that leafing through the manual never shows an empty page.
-    func paintThumbnails() {
+    /// Small versions of all pages, so that leafing through the manual never shows an empty page; first those near the open one. Three at a time,
+    /// because the camera and the search start up at the same moment.
+    func paintThumbnails(around page: Int) {
         guard lock.withLock({ defer { hasThumbnails = true }; return !hasThumbnails }) else { return }
-        DispatchQueue.global(qos: .utility).async { [self] in
-            DispatchQueue.concurrentPerform(iterations: pageCount) { i in autoreleasepool {
-                if let t = draw(i + 1, width: Self.thumbnailWidth) { lock.withLock { thumbnails[i + 1] = t } }
-            } }
+        let order = (1...max(1, pageCount)).sorted { abs($0 - page) < abs($1 - page) }, painters = 3
+        for n in 0..<painters {
+            DispatchQueue.global(qos: .utility).async { [self] in
+                for i in stride(from: n, to: order.count, by: painters) { autoreleasepool {
+                    if let t = draw(order[i], width: Self.thumbnailWidth) { lock.withLock { thumbnails[order[i]] = t } }
+                } }
+            }
         }
     }
 
@@ -84,6 +83,14 @@ nonisolated final class PageStore: @unchecked Sendable {
                                       bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        #if DEBUG
+        // `-blank yes` leaves out all artwork, for screenshots that go anywhere else.
+        if CommandLine.arguments.contains("-blank") {
+            context.setFillColor(CGColor(srgbRed: 136 / 255, green: 144 / 255, blue: 147 / 255, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            return context.makeImage().map { Painted(image: $0, edge: CGColor(srgbRed: 136 / 255, green: 144 / 255, blue: 147 / 255, alpha: 1)) }
+        }
+        #endif
         context.interpolationQuality = .high
         // To the full height of the picture; a row that is only partly covered would show up as a pale line.
         context.scaleBy(x: scale, y: CGFloat(height) / box.height)

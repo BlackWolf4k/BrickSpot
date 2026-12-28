@@ -33,8 +33,7 @@ extension BrickSpotApp {
 struct ManualCommands: Commands {
     let model: AppModel
 
-    /// The manual, when it is in front; page commands do nothing while the camera side covers it.
-    private var reader: Reader? { model.target == nil ? model.reader : nil }
+    private var reader: Reader? { model.reader }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -56,10 +55,10 @@ struct ManualCommands: Commands {
             Divider()
         }
         CommandMenu("Go") {
-            Button("Next Pages") { reader?.turn(by: 1) }
+            Button("Next Page") { reader?.turn(by: 1) }
                 .keyboardShortcut(.rightArrow)
                 .disabled(reader == nil)
-            Button("Previous Pages") { reader?.turn(by: -1) }
+            Button("Previous Page") { reader?.turn(by: -1) }
                 .keyboardShortcut(.leftArrow)
                 .disabled(reader == nil)
             Divider()
@@ -69,18 +68,14 @@ struct ManualCommands: Commands {
             Button("Parts List") { reader?.goToPartsList() }
                 .keyboardShortcut("l")
                 .disabled(reader?.partsListPage == nil)
-            Divider()
-            Button("Back to Manual") { model.backToManual() }
-                .keyboardShortcut("[")
-                .disabled(model.target == nil)
         }
         CommandMenu("Camera") {
             Button("Look Again") { model.spotter.lookAgain() }
                 .keyboardShortcut("r")
                 .disabled(model.target == nil)
-            Button("Turn the Picture") { model.spotter.turnPicture() }
+            Button("Turn the Picture") { model.spotter.camera.turnPicture() }
                 .keyboardShortcut("t")
-                .disabled(model.target == nil)
+                .disabled(model.spotter.camera.feed == nil)
             Toggle("Use the Flash When Needed", isOn: Binding { model.spotter.usesFlash } set: { model.spotter.usesFlash = $0 })
         }
     }

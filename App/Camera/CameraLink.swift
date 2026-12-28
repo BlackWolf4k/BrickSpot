@@ -1,0 +1,114 @@
+import AVFoundation
+import PieceFinder
+import SwiftUI
+
+/// The way to the camera that looks at the table: which one it is, whether it works, and how it stands and is turned.
+@Observable
+final class CameraLink {
+    enum State: Equatable {
+        /// Nobody has said yet which camera to use.
+        case choosing
+        /// The chosen camera is not connected, or macOS keeps it from the app.
+        case missing, refused
+        case waking, live
+        /// Switched off, because nothing has happened for a long time.
+        case resting
+    }
+
+    let sources = CameraSources()
+    private(set) var state = State.waking
+    private(set) var feed: (any TableFeed)?
+    /// Width of the live picture for a height of 1.
+    private(set) var proportion: CGFloat = 4 / 3
+    /// Quarter turns, for whoever sits on another side of the table than the camera thinks.
+    private(set) var turns = 0
+    /// How it stands above the table.
+    @ObservationIgnored var stand: Stand?
+    /// Id of the source that `feed` belongs to.
+    @ObservationIgnored private var opened: String?
+    @ObservationIgnored private var isAwake = false
+
+    /// What the live picture shows right now, in short.
+    var glance: Glance? { feed?.frame.flatMap(Glance.init) }
+
+    /// The camera that is open has been unplugged or has walked away.
+    var isGone: Bool { opened.map { id in !sources.all.contains { $0.id == id } } ?? false }
+
+    /// Makes sure that the chosen camera is running; otherwise `state` says what is in the way.
+    func connect() async -> (any TableFeed)? {
+        guard !Task.isCancelled else { return nil }
+        sources.open()
+        guard sources.isDecided else { state = .choosing; return nil }
+        if feed == nil { state = .waking }
+        // An iPhone only shows up a moment after the first look for cameras.
+        for _ in 0..<30 where sources.chosen == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled else { return nil }
+        guard let source = sources.chosen else { state = .missing; return nil }
+        if opened != source.id || feed == nil {
+            close()
+            if source.kind == .samples { feed = SampleFeed() } else {
+                guard await AVCaptureDevice.requestAccess(for: .video) else { state = .refused; return nil }
+                guard !Task.isCancelled else { return nil }
+                feed = sources.device(for: source).flatMap { try? LiveCamera(device: $0) }
+            }
+            opened = source.id
+            turns = Settings.value("Turns \(source.id)") ?? 0
+            stand = Stand(source: source.id)
+            sampleNumber = 0
+        }
+        guard let feed else { state = .missing; return nil }
+        if !isAwake {
+            // The picture has to be on screen before the camera starts, or it stays black.
+            for _ in 0..<40 where feed.layer.superlayer == nil { try? await Task.sleep(for: .milliseconds(25)) }
+            await feed.start()
+            isAwake = true
+        }
+        for _ in 0..<150 where feed.frame == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled else { return nil }
+        guard let frame = feed.frame else { close(for: .missing); return nil }
+        proportion = CGFloat(CVPixelBufferGetWidth(frame)) / CGFloat(CVPixelBufferGetHeight(frame))
+        state = .live
+        return feed
+    }
+
+    func close(for reason: State = .waking) {
+        feed?.stop()
+        feed = nil
+        opened = nil
+        isAwake = false
+        stand = nil
+        state = reason
+    }
+
+    /// Waits until nothing moves in the live picture, but not forever.
+    func calm() async -> Glance? {
+        var last = glance, still = 0
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return nil }
+            guard let now = glance else { continue }
+            still = last.map { now.changes(since: $0).share() < 0.003 && abs(now.brightness - $0.brightness) < 0.01 } ?? false ? still + 1 : 0
+            last = now
+            if still >= 3 { break }
+        }
+        return last
+    }
+
+    func turnPicture() {
+        turns = (turns + 1) % 4
+        if let id = opened { Settings.set(turns, for: "Turns \(id)") }
+    }
+
+    // MARK: Recorded samples
+
+    /// Which one is showing, and how many there are.
+    var sample: (number: Int, count: Int)? { (feed as? SampleFeed).map { (sampleNumber + 1, $0.names.count) } }
+    private var sampleNumber = 0
+
+    /// Turns to another one, when those are looked through.
+    func showSample(_ step: Int) {
+        guard let samples = feed as? SampleFeed else { return }
+        samples.show(samples.position + step)
+        sampleNumber = samples.position
+    }
+}

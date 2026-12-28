@@ -1,16 +1,14 @@
 import ManualKit
 import SwiftUI
 
-/// What the whole window is about: the open manual, a running import, and the piece being looked for.
+/// What the whole window is about: the open manual, a running import, and the piece that was picked.
 @Observable
 final class AppModel {
     private(set) var reader: Reader?
     private(set) var job: ImportJob?
     private(set) var problem: String?
-    /// The piece to find with the camera; the camera side is in front while this is set.
+    /// The piece that was picked in the manual, to be lit up on the table.
     private(set) var target: PieceTarget?
-    /// Where the camera side opens from, as a share of the window.
-    private(set) var origin = UnitPoint.center
     let spotter = Spotter()
     /// Until it is known which manual to show.
     private(set) var isStarting = true
@@ -33,7 +31,7 @@ final class AppModel {
         }
         job?.cancel()
         job = nil
-        target = nil
+        look(for: nil)
         problem = nil
         let reader = Reader(url: url, pages: pages)
         self.reader = reader
@@ -55,23 +53,23 @@ final class AppModel {
 
     func dismissProblem() { problem = nil }
 
-    /// Turns to the camera side to look for a piece; `origin` is where it was clicked.
-    func look(for target: PieceTarget, from origin: UnitPoint) {
-        self.origin = origin
-        withAnimation(.sideSwitch) { self.target = target }
-        spotter.look(for: target.element, step: target.step, count: target.quantityInStep ?? 1)
+    /// Lights up a piece on the table, or nothing any more.
+    func look(for target: PieceTarget?) {
+        self.target = target
+        if let target { spotter.look(for: target.element, step: target.step, count: target.quantityInStep ?? 1) } else { spotter.putAway() }
     }
 
-    func backToManual() {
-        withAnimation(.sideSwitch) { target = nil }
-        spotter.rest()
-    }
-
-    /// The piece was taken for the wrong part: goes back and lets the user say what it is.
+    /// The piece was taken for the wrong part: lets the user say what it is.
     func correctTarget() {
         guard let hit = target?.hit else { return }
-        backToManual()
+        look(for: nil)
         reader?.ask(about: hit)
+    }
+
+    /// The table is searched for whatever the open page needs, before anybody asks.
+    func pageChanged() {
+        if let target, target.hit.page != reader?.page { look(for: nil) }
+        spotter.expect(reader?.needs ?? [])
     }
 
     // MARK: Details
@@ -122,9 +120,4 @@ struct PieceTarget: Equatable {
     let quantityInStep: Int?
     /// Outline of `element.picture` in the unit square, y down.
     let outline: CGPath
-}
-
-extension Animation {
-    /// Quick on purpose: the other side should be there before the hand has left the mouse.
-    static let sideSwitch = Animation.timingCurve(0.3, 0, 0.1, 1, duration: 0.32)
 }
