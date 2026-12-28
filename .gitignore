@@ -19,3 +19,4 @@ xcuserdata/
 /Config/.fl*
 
 .DS_Store
+__pycache__/

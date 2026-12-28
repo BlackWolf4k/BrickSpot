@@ -83,25 +83,34 @@ extension Debug {
         for r in finder.rivals(of: s, .askew, in: look).prefix(3) { tell(r, "or askew") }
     }
 
-    /// One line per sighting with all its traits and its outline, for learning the weights, each followed by the other parts that may lie there.
-    public static func traits(_ finder: Finder, _ look: Look, _ id: Int, _ numbers: [String]) {
-        let k = finder.parts.firstIndex { $0.id == id }!, part = finder.parts[k]
-        guard part.shape != nil else { return }
-        let number = numbers[k], scene = look.scene
-        func rim(_ v: PieceView) -> String {
-            let c = Contour.around({ v.triangles[$1 * v.width + $0] >= 0 }, width: v.width, height: v.height).first ?? []
-            return stride(from: 0, to: c.count, by: max(1, c.count / 40)).map { let q = scene.photoPoint(c[$0] + v.corner + scene.center); return "\(Int(q.x.rounded())),\(Int(q.y.rounded()))" }.joined(separator: " ")
+    /// A place where a part seems to lie, or what else may lie there.
+    public struct Candidate {
+        /// Position in the kit.
+        public let part: Int
+        /// In pixels of the photo.
+        public let middle: SIMD2<Float>, outline: [SIMD2<Float>]
+        public let score: Float
+        /// Degrees that it leans, millimetres that it is raised, and how likely it comes to lie on this side.
+        public let tilt: Float, rise: Float, chance: Float
+        /// Everything that speaks for and against it.
+        public let traits: [Float]
+    }
+
+    /// Every sighting of a part, first in its list, followed by the other parts that may lie there: what the weights are learned from.
+    public static func candidates(_ finder: Finder, _ look: Look, _ id: Int) -> [[Candidate]] {
+        guard let k = finder.parts.firstIndex(where: { $0.id == id }), finder.parts[k].shape != nil else { return [] }
+        let scene = look.scene, table = finder.evidence(nil, in: look)
+        func candidate(_ s: Sighting) -> Candidate {
+            let f = s.fit, v = f.view, shape = finder.parts[s.part].shape!
+            let rim = Contour.around({ v.triangles[$1 * v.width + $0] >= 0 }, width: v.width, height: v.height).first ?? []
+            return Candidate(part: s.part, middle: scene.photoPoint(v.middle + scene.center), outline: stride(from: 0, to: rim.count, by: max(1, rim.count / 40)).map { scene.photoPoint(rim[$0] + v.corner + scene.center) },
+                             score: s.score, tilt: simd_length(f.tilt) * 180 / .pi, rise: f.rise, chance: shape.poses[f.pose].chance,
+                             traits: scene.traits(v, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: table).values)
         }
-        func line(_ kind: String, _ s: Sighting, _ number: String) {
-            let f = s.fit, q = scene.photoPoint(f.view.middle + scene.center), m = f.marks, shape = finder.parts[s.part].shape!
-            print(String(format: "%@ %@ %.0f %.0f %.3f %.1f %.1f %d %.3f 0 0 0 %.1f %.1f %.3f ", kind, number, q.x, q.y, m.share, m.total, m.best, f.pose, s.score, simd_length(f.tilt) * 180 / .pi, f.rise, shape.poses[f.pose].chance)
-                + scene.traits(f.view, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: finder.evidence(nil, in: look)).values.map { String(format: "%.2f", $0) }.joined(separator: " ") + " | " + rim(f.view))
-        }
-        for (i, found) in finder.sightings(k, in: look).enumerated() {
+        return finder.sightings(k, in: look).enumerated().map { i, found in
             let s = found.score > -3.5 && i < 30 ? finder.polished(found, in: look) : found
-            line("FOUND", s, number)
-            guard s.score > -2.2, i < 30 else { continue }
-            for r in finder.rivals(of: s, .along, in: look).prefix(6) + finder.rivals(of: s, .askew, in: look).prefix(6) + finder.larger(than: s, in: look) { line("RIVAL", r, numbers[r.part]) }
+            guard s.score > -2.2, i < 30 else { return [candidate(s)] }
+            return ([s] + finder.rivals(of: s, .along, in: look).prefix(6) + finder.rivals(of: s, .askew, in: look).prefix(6) + finder.larger(than: s, in: look)).map(candidate)
         }
     }
 }

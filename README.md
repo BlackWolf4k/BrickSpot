@@ -66,10 +66,10 @@ The left half shows one page of the manual, the right half the live picture. As 
 1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about two seconds, is remembered, and is checked again in the background.
 2. **The light.** Three times a second the app measures how the light falls on the bricks compared with the white table: how bright and how full of contrast they look, how much light they mirror, and whether it has a tint. For this it takes evenly coloured areas with sharp edges, a quarter of the picture at a time, and remembers the last three looks at the whole picture. The colours it looks for follow the result. A sudden change counts at once, small ones only if they last. During a flash nothing is measured, and what was remembered is dropped.
 3. **The edges.** The search takes a single frame, evens out the light and finds all edges. Then it lays the exact outline of the part on them: every side it can lie on, in every direction. The shape comes from the LDraw parts library. This is the bulk of the work, and the graphics processor does it.
-4. **The colours.** For every place that is left, it compares the pixels inside the outline with the colour of the part, and those outside with the table and with other colours. This does not depend on closed edges, because the edge between two touching bricks of the same colour is often invisible.
+4. **The colours.** For every place that is left, it compares the pixels inside the outline with the colour of the part, and those outside with the table and with other colours. This does not depend on closed edges, because the edge between two touching bricks of the same colour is often invisible. There are usually several ways to lay a part on the same spot. All of them are judged, and the best one counts. How much each clue is worth was learned from tables on which it is known what lies where, see "Train the search".
 5. **Look-alikes.** Similar parts of the set are laid over the same place. Only if none of them fits about as well is the light a solid one.
 6. **Clear pieces.** The table and the edges underneath shine through them, so they are judged with weights of their own. If a larger clear part of the set fits there too, the smaller one is probably just a corner of it.
-7. **The flash.** It is only used if room light does not show as many certain places as the open page needs. The photo and the live picture are then judged together. One photo serves all pages and clicks until 2 % of the picture has changed, which is about seven plates 2 × 3. Until then, only the spots where something was taken or moved are judged by the live picture alone.
+7. **The flash.** It is only used if room light does not show as many certain places as the open page needs. The photo and the live picture are then judged together. One photo serves all pages and clicks until 2 % of the picture has changed, which is about seven plates 2 × 3. Until then, only the spots where something was taken or moved are judged by the live picture alone. If pieces are still missing after the photo, the live picture is searched once more by itself: now and then it clearly shows a piece that the flash does not. Such a piece gets a dashed light.
 
 What was found is remembered until something changes at that spot. The app glances at the live picture six times a second, shrunk to 64 × 48 points, to notice that. After ten minutes without any change, the camera rests.
 
@@ -127,10 +127,11 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 ## What to expect
 
 - **Manual:** only the building pages are analysed (10 to 201 in set 10367). Covers, advertising and explanations are just shown. Of the 1,170 pieces in the parts boxes, 1,081 (92 %) can be clicked in a drawing. The rest can be clicked in the box itself. A third of them are clear orange pieces, which are hard to tell from what shines through them.
-- **Camera:** tested on four tables with 407 labelled pieces of 172 kinds. If all pieces of a kind are lit up, 327 of the 407 (80 %) get a light. Of the solid lights, 302 of 305 are right, of the dashed ones 25 of 28. For 147 of the 172 kinds, the first light is right. These tables also served to tune the search.
-- **Other tables:** on a fifth table, 69 of 101 labelled pieces got a solid light and 7 a dashed one, and 2 lights were on something else. The search has only learned from the clear pieces there. On a sixth one, from which it has learned nothing, 16 of 21 clear orange pieces got a solid light, and one dashed light was on something else. Many of the pieces that stay dark lie on a narrow side or half under other pieces.
-- **Flash:** 99 of those 172 kinds needed it. For the others, the live picture is enough.
-- **Time:** on an M2, everything the open page needs is found after about 3 seconds, or 4 to 5 if it takes a photo with flash. The next pages take up to 2 seconds, because much is known by then. After that, a piece lights up about 0.1 seconds after the pointer has come to rest on it.
+- **Camera:** tested on four tables with 394 labelled pieces of 91 kinds. 13 pieces look like either of two kinds and are counted for both, which makes 407. If all pieces of a kind are lit up, 337 of the 407 (83 %) get a light. Of the solid lights, 303 of 305 are right, of the dashed ones 34 of 40. These tables also served to tune the search.
+- **Other tables:** on a fifth table, 70 of 101 labelled pieces got a solid light and 6 a dashed one, and 3 lights were on something else. The search has only learned from the clear pieces there. It has learned nothing from the following ones. On a sixth table, 16 of 21 clear orange pieces got a solid light, and one dashed light was on something else. On three tables that were checked and saved in the app, 75 of 91 pieces got a light, 63 of them a solid one, and no light was on something else.
+- **What stays dark:** mostly pieces that lie on a narrow side, half under others, or in a deep shadow. White bricks are hard to see on a white table; the set has three.
+- **Flash:** counting every kind on each of the four tables, 92 of 172 needed it. For the others, the live picture is enough.
+- **Time:** on an M2, everything the open page needs is found after about 3 seconds, or 4 to 5 if it takes a photo with flash. The next pages take up to 2 seconds, because much is known by then; if pieces are missing, the live picture is searched after that. After that, a piece lights up about 0.1 seconds after the pointer has come to rest on it.
 - **Look-alikes:** some parts look the same from above, for example a plate 1 × 2 and a tile 1 × 2 that lie upside down. They get a dashed light, or none.
 - **Missing shapes:** the library has none for the two black wings (6483067) and the sword (6295400), so these cannot be lit up. The orange cable (6553759) is found by its colour and length.
 - Page 9 (the minifigure) has no numbered steps, so its drawings cannot be clicked. Its parts are in the parts list on pages 204 to 206.
@@ -149,15 +150,41 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 | `Library` | the parts library and the list of element numbers, as downloaded |
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
+| `Tools` | the script that trains the search |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
 - The project is a git repository on this Mac only. The app, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
 - `Config/signing.keychain-db` holds a certificate that is only for BrickSpot on this Mac. Thanks to it, macOS keeps the permissions after a new build. Without the file the app still builds, but macOS asks again.
 - Raise `ManualIndex.currentVersion` whenever the recognition of drawings changes. Saved results are then made anew.
-- Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples.
-- `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports` compares the search with what was reported.
+- Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples. See "What training and tests need".
+- `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports` compares the search with what was reported, and `findtool ../../Library judge 05` or `judge gold/<name>` says how well it does on a table.
 - Debug builds can be operated and photographed by a script, see `App/Support/Tour.swift`. Such runs collect nothing, unless they are given a storage of their own with `-storage`.
 - The hidden `.build` folders in `Packages` only speed up building and testing. They can be deleted.
+
+### Train the search
+
+The search counts 59 clues at every place, for example how many millimetres of the outline can be seen clearly. How much each of them is worth is in `Packages/PieceFinder/Sources/PieceFinder/Weights.swift`, with separate numbers for the flash and for room light, and for solid and clear pieces. `Tools/learn.py` learns these numbers:
+
+1. **Collect.** On every picture of a table where it is known what lies where, the search looks for every part that is there, and for some that are not. All candidates for a place are written down with their clues.
+2. **Compare.** What is known says for each candidate whether it is right, wrong or open.
+3. **Learn.** The numbers are adjusted in 1,500 small steps until the right candidate of each place gets the best score, or none does where nothing right was found. A clearer line can never count less than a fainter one. Tables you have saved count three times as much.
+4. **Judge.** Every table is judged with numbers that were learned from the others only.
+5. **Keep the better ones.** With `--write` the new numbers replace the present ones, but only if your saved tables come out at least as well. The numbers in use are older than the first saved tables: learning with those did not make the search better so far.
+
+It learns only when you start it. The app never changes these numbers while it runs; it only follows the light. `python3 Tools/learn.py --help` lists the options. It needs Python 3 with numpy.
+
+### What training and tests need
+
+Measured on an M2 with 16 GB:
+
+| | Time | Pictures | Storage |
+|---|---|---|---|
+| Numbers in use, solid pieces | 10 minutes to collect, 12 seconds to learn | 8, of four tables | 3.7 MB |
+| Numbers in use, clear pieces | 40 seconds to collect, half a minute to learn and compare | 10, of five tables | 4.7 MB, 3.7 of them the same as above |
+| Learning from everything known so far | 16 minutes to collect, 2 to learn and compare | 28, of 16 tables | 13 MB |
+| All 101 tests | 3 minutes, 2 of them for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
+
+Collecting writes up to 18 MB of numbers, which are no longer needed after that. A saved table takes about 1.5 MB on the other computer.
 
 ### Samples
 

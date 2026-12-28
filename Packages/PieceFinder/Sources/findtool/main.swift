@@ -28,14 +28,15 @@ let usage = """
           which parts fit best at a place
       reports [<folder> <table>…] [-room] [-v]
           what the search says today about everything the user reported to the app
-      judge <sample>…
-          how well labelled pieces are found; `Samples/05_pieces.txt` says what lies where on 05
+      judge <table>…
+          how well the pieces are found that are known to lie on a table: 05 is a sample that is labelled in `Samples/05_pieces.txt`; what the user
+          has said about the pictures of the app is read from gold/2026-12-28_213325 or reports/2026-12-28_170442
       survey <sample>…
           how the camera stands
       colors <sample> <x,y>…
           colours relative to the table
-      traits <sample> <element>…
-          what speaks for and against every place, to learn the weights from
+      lessons [<table>:room|flash…]
+          the tables on which it is known what lies where, or everything there that speaks for and against what the search finds, for `Tools/learn.py`
       why <sample> <element,x,y>…
           how well a part fits where it is known to lie
       lay <sample> <element,x,y>…
@@ -67,19 +68,24 @@ let usage = """
 /// Where the app keeps what it collects.
 let depot = Depot.Place(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["STORAGE"] ?? CommandLine.arguments.dropFirst().first.map { $0 + "/../Config/storage.json" } ?? "")).map(Depot.init)
 
-/// Reads a file; `reports/…` and `recordings/…` come from the storage, through memory only.
-func read(_ path: String) -> Data? {
-    let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
-    guard parts.count == 2, !path.hasPrefix("/"), let shelf = Depot.Shelf(rawValue: parts[0]) else { return try? Data(contentsOf: URL(fileURLWithPath: path)) }
-    guard let depot else { print("no storage"); exit(1) }
-    nonisolated(unsafe) var data: Data?
+func stored<T: Sendable>(_ body: @escaping @Sendable (Depot) async throws -> T) -> T? {
+    guard let depot else { return nil }
+    nonisolated(unsafe) var out: T?
     let done = DispatchSemaphore(value: 0)
     Task.detached {
-        do { data = try await depot.read(parts[1], on: shelf) } catch RemoteFolder.Problem.unreachable(let why) { print("storage: \(why)"); exit(1) } catch {}
+        do { out = try await body(depot) } catch RemoteFolder.Problem.unreachable(let why) { print("storage: \(why)"); exit(1) } catch {}
         done.signal()
     }
     done.wait()
-    return data
+    return out
+}
+func names(on shelf: Depot.Shelf) -> [String] { stored { try await $0.files(on: shelf).map(\.name) } ?? [] }
+
+/// Reads a file; `gold/…`, `reports/…` and `recordings/…` come from the storage, through memory only.
+func read(_ path: String) -> Data? {
+    let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+    guard parts.count == 2, !path.hasPrefix("/"), let shelf = Depot.Shelf(rawValue: parts[0]) else { return try? Data(contentsOf: URL(fileURLWithPath: path)) }
+    return stored { try await $0.read(parts[1], on: shelf) }
 }
 
 func load(_ start: String, _ endings: [String]) -> Photo {
@@ -132,6 +138,8 @@ func sample(_ name: String) -> Photo {
     let parts = name.split(separator: ":").map(String.init), frame = live(parts[0])
     guard parts.count > 1, parts[1] == "flash" else { return frame }
     let photo = flash(parts[0])
+    // What the app has kept is laid over the live picture already.
+    if [Depot.Shelf.gold, .reports].contains(where: { parts[0].hasPrefix($0.rawValue + "/") }) { return photo }
     guard let a = PhotoMapping(photo: photo, frame: frame) else { print("photo and live picture do not match: \(name)"); exit(1) }
     return photo.warped(by: a, width: frame.width, height: frame.height)
 }
@@ -144,8 +152,8 @@ func look(_ name: String, _ camera: TableCamera, _ finder: Finder) -> Look {
     let r = live(String(name.dropLast(6)))
     return Look(p, isFlash: true, camera: camera, room: Look(r, isFlash: false, camera: camera, light: light(r, false)), light: light(p, true))
 }
-/// Whether to measure the light, as the app does.
-let isTuned = ProcessInfo.processInfo.environment["TUNE"] != nil
+/// Whether to measure the light, as the app does; PLAIN=1 takes it as it is.
+let isTuned = ProcessInfo.processInfo.environment["PLAIN"] == nil
 
 let args = CommandLine.arguments
 guard args.count > 2, let library = PartLibrary(folder: URL(fileURLWithPath: args[1])) else { print(usage); exit(2) }
@@ -195,17 +203,9 @@ case "times":
     for n in args[4...] { if let k = kit.numbers.firstIndex(of: n) { _ = timed("find \(n)") { finder.find(k, in: look) }; _ = timed("again") { finder.find(k, in: look) } } }
     _ = timed("glance") { Glance(frame) }
 case "reports":
-    struct Report: Decodable { let kind: String, element: String, name: String, step: Int?, x: Float, y: Float, wasSure: Bool?; var pictures: String?; let camera: [Float]? }
-    let kit = Kit(library), folder = args.count > 3 ? args[3] : "reports", lines = String(decoding: read(folder + "/reports.jsonl") ?? Data(), as: UTF8.self).split(separator: "\n")
+    let kit = Kit(library), folder = args.count > 3 ? args[3] : "reports"
     let wanted = args.dropFirst(4).filter { !$0.hasPrefix("-") }.map { $0.split(separator: "=").map(String.init) }, isLoud = args.contains("-v")
-    var reports: [Report] = []
-    for line in lines {
-        guard let r = try? JSONDecoder().decode(Report.self, from: Data(line.utf8)) else { print("cannot read: \(line)"); continue }
-        // Somebody only looked at the piece.
-        if r.kind == "moved" { continue }
-        // Taken back right after it was made.
-        if r.kind == "withdrawn" { if let i = reports.lastIndex(where: { $0.element == r.element && $0.kind != "taken" }) { reports.remove(at: i) } } else { reports.append(r) }
-    }
+    var reports = Report.all(in: folder)
     if !wanted.isEmpty {
         reports = reports.compactMap { r in
             guard let table = wanted.first(where: { $0.contains(r.pictures ?? "") }) else { return nil }
@@ -254,39 +254,38 @@ case "reports":
         print("\(name) of \(pieces.count) pieces: solid \(count.solid), dashed \(count.dashed), dark \(count.dark); lights on something else: \(count.wrong)")
     }
 case "judge":
-    // Every kind of part on the table is searched as the app does it, and some that are not there.
+    // Every kind of part that is known to lie on a table is searched as the app does it, and some that are not there.
     struct Tally { var parts = 0, first = 0, dark = 0, lit = (sure: 0, maybe: 0, not: 0), sure = (right: 0, wrong: 0), maybe = (right: 0, wrong: 0), absent = (count: 0, sure: 0, maybe: 0) }
-    let kit = Kit(library), finder = kit.finder, isLoud = args.contains("-v"), lights = args.contains("-room") ? ["room"] : ["room", "flash"]
+    let kit = Kit(library), finder = kit.finder, isLoud = args.contains("-v")
     for name in args[3...] where !name.hasPrefix("-") {
-        let folder = URL(fileURLWithPath: name.hasPrefix("/") || name.contains("..") ? name : "../../Samples/" + name)
-        let places = ((try? String(contentsOf: folder.deletingLastPathComponent().appending(path: folder.lastPathComponent + "_pieces.txt"), encoding: .utf8)) ?? "").split(separator: "\n").map { line in
-            let w = line.split(separator: " ")
-            return (at: SIMD2(Float(w[0])!, Float(w[1])!), elements: Set(w[2].split(separator: ",").map(String.init)))
-        }
-        let start = Date()
-        guard !places.isEmpty, let camera = finder.survey(sample(folder.path + ":flash"), isFlash: true) else { print("\(name): no labels, or no studs"); continue }
-        let looks = ["room": look(folder.path + ":room", camera, finder), "flash": look(folder.path + ":flash", camera, finder)], unclear = places.filter { $0.elements.contains("?") }
-        let frame = sample(folder.path + ":room"), size = SIMD2(Float(frame.width), Float(frame.height))
-        let there = Set(places.flatMap(\.elements)), known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
-        let absent = known.filter { !there.contains(kit.numbers[$0]) }, wanted = known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
+        let path = name.contains("/") ? name : "../../Samples/" + name, start = Date()
+        guard let table = KnownTable(path) else { print("\(name): nothing is known about it"); continue }
+        let hasFlash = read(path + "_flash.jpg") != nil, lights = args.contains("-room") || !hasFlash ? ["room"] : ["room", "flash"], frame = sample(path + ":room"), size = SIMD2(Float(frame.width), Float(frame.height))
+        // What the app has kept is judged as the app saw it.
+        guard let camera = table.position(for: frame) ?? finder.survey(sample(path + (hasFlash ? ":flash" : ":room")), isFlash: hasFlash) else { print("\(name): no studs"); continue }
+        let looks = Dictionary(uniqueKeysWithValues: lights.map { ($0, look("\(path):\($0)", camera, finder)) }), places = table.pieces
+        let there = (places + table.wrong).reduce(into: table.reviewed ?? []) { $0.formUnion($1.elements) }, known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
+        // Where everything is known, so are the parts that do not lie there.
+        let absent = table.reviewed == nil ? known.filter { !there.contains(kit.numbers[$0]) } : [], wanted = known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
         var tallies: [String: Tally] = [:], flashes = 0
         for id in wanted {
-            let n = kit.numbers[id], here = places.filter { $0.elements.contains(n) && !$0.elements.contains("?") }
-            // Cables are so long that any point on them will do.
-            func isOn(_ p: SIMD2<Float>, _ l: Place) -> Bool { isAt(p, l.outline.map { $0 * size }, l.middle * size) || finder.parts[id].isFlexible && l.outline.contains { simd_distance($0 * size, p) < 40 } }
-            func isRight(_ l: Place) -> Bool { here.contains { isOn($0.at, l) } }
+            let n = kit.numbers[id], here = places.filter { $0.elements.contains(n) }, isFlexible = finder.parts[id].isFlexible
+            func isOn(_ p: KnownTable.Piece, _ l: Place) -> Bool { KnownTable.isOn(p, l.outline.map { $0 * size }, l.middle * size, isFlexible: isFlexible) }
+            func isRight(_ l: Place) -> Bool { here.contains { isOn($0, l) } }
+            /// Whether nobody has said what lies there.
+            func isOpen(_ l: Place, _ light: String) -> Bool { if case .open = table.verdict(n, isFlexible: isFlexible, l.outline.map { $0 * size }, l.middle * size, isFlash: light != "room", in: size) { true } else { false } }
             func count(_ f: [Place], _ light: String) {
                 var t = tallies[light, default: Tally()]
                 if here.isEmpty { t.absent.count += 1; t.absent.sure += f.contains(where: \.isSure) ? 1 : 0; t.absent.maybe += f.contains { !$0.isSure } ? 1 : 0 } else {
                     t.parts += 1
                     if f.isEmpty { t.dark += 1 } else if isRight(f[0]) { t.first += 1 }
                 }
-                for h in here { if f.contains(where: { $0.isSure && isOn(h.at, $0) }) { t.lit.sure += 1 } else if f.contains(where: { isOn(h.at, $0) }) { t.lit.maybe += 1 } else { t.lit.not += 1 } }
+                for h in here { if f.contains(where: { $0.isSure && isOn(h, $0) }) { t.lit.sure += 1 } else if f.contains(where: { isOn(h, $0) }) { t.lit.maybe += 1 } else { t.lit.not += 1 } }
                 for x in f {
                     let ok = isRight(x)
                     if x.isSure { if ok { t.sure.right += 1 } else { t.sure.wrong += 1 } } else { if ok { t.maybe.right += 1 } else { t.maybe.wrong += 1 } }
                     if isLoud, !ok, x.isSure || !here.isEmpty {
-                        let m = x.middle * size, near = places.min { simd_distance($0.at, m) < simd_distance($1.at, m) }!
+                        let m = x.middle * size, near = (places + table.wrong).min { simd_distance($0.at, m) < simd_distance($1.at, m) }!
                         print(String(format: "    %@ %@ %@ %@ at %.0f,%.0f chance %.2f, %.0f px from %@", light, x.isSure ? "SURE " : "maybe", n, library.element(n).map { library.title(of: $0.file) } ?? "?", m.x, m.y, x.chance, simd_distance(near.at, m), near.elements.sorted().joined(separator: ",")))
                     }
                 }
@@ -294,7 +293,7 @@ case "judge":
                 tallies[light] = t
             }
             for light in lights {
-                let found = finder.find(id, in: looks[light]!).filter { f in !unclear.contains { simd_distance($0.at, f.middle) < 45 } }.map { Place($0, in: size) }
+                let found = finder.find(id, in: looks[light]!).map { Place($0, in: size) }.filter { isRight($0) || !isOpen($0, light) }
                 count(found, light)
                 if light == "room", !here.isEmpty, !found.contains(where: \.isSure) { flashes += 1 }
                 // As in the app: the best picture decides, and only what is worth it is shown.
@@ -401,8 +400,40 @@ case "everything":
 case "examine":
     let finder = Kit(library).finder
     for f in args[3...] { print(f.split(separator: "/").last!); finder.examine(sample(f), isFlash: f.hasSuffix("flash")) }
-case "traits", "places", "why", "lay", "pace", "locate", "whatis", "survey":
-    // traits|locate <sample> <element>…, whatis <sample> <x,y>…, survey <sample>…; see `sample`.
+case "lessons":
+    // lessons: all tables on which it is known what lies where; lessons <table>:<light>…: everything that speaks for and against what the search
+    // finds there, and whether it is right. `Tools/learn.py` learns from that.
+    if args.count < 4 { print(KnownTable.all().joined(separator: "\n")); exit(0) }
+    let kit = Kit(library), finder = kit.finder
+    for name in args[3...] {
+        let isFlash = name.hasSuffix(":flash"), start = name.split(separator: ":")[0]
+        guard let t = KnownTable(String(start)) else { print("nothing is known about \(name)"); exit(1) }
+        let photo = sample(name), size = SIMD2(Float(photo.width), Float(photo.height))
+        let then = t.position(for: photo)
+        // The flash shows best how the camera stands.
+        guard let camera = (then == nil && !isFlash ? finder.survey(sample(start + ":flash"), isFlash: true) : finder.survey(photo, isFlash: isFlash, known: then)) ?? then else { print("cannot tell how the camera stands"); exit(1) }
+        let look = look(name, camera, finder), there = Set(t.pieces.flatMap(\.elements)), rest = kit.numbers.filter { !there.contains($0) }
+        // Where everything is known, parts that are not there teach something as well.
+        let wanted = t.reviewed.map { r in kit.numbers.filter { n in there.contains(n) || r.contains(n) || t.wrong.contains { $0.elements.contains(n) } } } ?? kit.numbers.filter(there.contains) + stride(from: 0, to: rest.count, by: 3).map { rest[$0] }
+        print("TABLE", name)
+        for (k, p) in t.pieces.enumerated() { print("PIECE", k, p.isGold ? "gold" : "-", Int(p.at.x), Int(p.at.y), p.elements.sorted().joined(separator: ",")) }
+        for n in wanted {
+            let id = kit.numbers.firstIndex(of: n)!
+            for set in Debug.candidates(finder, look, id) {
+                let said = set.map { t.verdict(kit.numbers[$0.part], isFlexible: finder.parts[$0.part].isFlexible, $0.outline, $0.middle, isFlash: isFlash, in: size) }
+                // Something has to be known: what lies there, or at least that this part does not.
+                let right = said.compactMap { if case .there(let k) = $0 { k } else { nil } }.first
+                var isGold = right.map { t.pieces[$0].isGold } ?? false
+                if right == nil { if case .not(let g) = said[0] { isGold = g } else { continue } }
+                for (i, c) in set.enumerated() {
+                    let p = finder.parts[c.part], mark = switch said[i] { case .there(let k): "+\(k)"; case .not: "-"; case .open: "?" }
+                    print(i == 0 ? "FOUND" : "RIVAL", mark, isGold ? "gold" : "-", kit.numbers[c.part], p.isClear ? 1 : 0, p.quantity, String(format: "%.0f %.0f %.1f %.1f %.3f", c.middle.x, c.middle.y, c.tilt, c.rise, c.chance), c.traits.map { String(format: "%.2f", $0) }.joined(separator: " "))
+                }
+            }
+        }
+    }
+case "places", "why", "lay", "pace", "locate", "whatis", "survey":
+    // locate <sample> <element>…, whatis <sample> <x,y>…, survey <sample>…; see `sample`.
     // CAMERA="<distance> <up x> <up y>" when it is known already.
     let kit = Kit(library), finder = kit.finder, values = (ProcessInfo.processInfo.environment["CAMERA"] ?? "").split(separator: " ").compactMap { Float($0) }
     func given(_ p: Photo) -> TableCamera? {
@@ -441,7 +472,6 @@ case "traits", "places", "why", "lay", "pace", "locate", "whatis", "survey":
             continue
         }
         guard let id = kit.numbers.firstIndex(of: n) else { continue }
-        if args[2] == "traits" { Debug.traits(finder, look, id, kit.numbers); continue }
         if args[2] == "pace" { Debug.pace(finder, look, id); continue }
         if args[2] == "places" { Debug.places(finder, look, id, n); continue }
         let start = Date()
