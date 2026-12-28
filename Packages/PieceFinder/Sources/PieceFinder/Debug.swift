@@ -12,20 +12,17 @@ public enum Debug {
         CGImageDestinationFinalize(target)
     }
 
-    static func gray(_ p: Plane, from low: Float, to high: Float) -> CGImage? {
-        Photo(width: p.width, height: p.height, pixels: p.values.map { v in let g = UInt8(max(0, min(255, (v - low) / (high - low) * 255))); return SIMD4(g, g, g, 255) }).image()
-    }
-
     /// The scene with even light, and its brightness steps.
     public static func scene(_ s: TableScene, to folder: URL, name: String) {
-        write(Photo(width: s.width, height: s.height, pixels: s.colors.map { c in let v = simd_clamp(c * 220, SIMD3(repeating: 0), SIMD3(repeating: 255)); return SIMD4(UInt8(v.x), UInt8(v.y), UInt8(v.z), 255) }).image(), to: folder.appending(path: "\(name)_even.png"))
-        write(gray(s.tone, from: -3.7, to: 0.4), to: folder.appending(path: "\(name)_tone.png"))
+        write(s.picture(220).image(), to: folder.appending(path: "\(name)_even.png"))
+        write(Photo(width: s.width, height: s.height, pixels: (0..<(s.width * s.height)).map { let g = UInt8(max(0, min(255, (Float(s.colors[$0].w) + 3.7) / 4.1 * 255))); return SIMD4(g, g, g, 255) }).image(), to: folder.appending(path: "\(name)_tone.png"))
     }
 }
 
-extension SearchScene {
-    func picture() -> Photo {
-        Photo(width: width, height: height, pixels: table.colors.map { c in let v = simd_clamp(c * 225, SIMD3(repeating: 0), SIMD3(repeating: 255)); return SIMD4(UInt8(v.x), UInt8(v.y), UInt8(v.z), 255) })
+extension TableScene {
+    /// The table gets as light as `white`, up to 255.
+    func picture(_ white: Float) -> Photo {
+        Photo(width: width, height: height, pixels: (0..<(width * height)).map { let v = simd_clamp(color($0) * white, SIMD3(repeating: 0), SIMD3(repeating: 255)); return SIMD4(UInt8(v.x), UInt8(v.y), UInt8(v.z), 255) })
     }
 }
 
@@ -122,7 +119,7 @@ extension TableScene {
     /// Average colour of a few pixels, relative to the table.
     public func color(around x: Int, _ y: Int) -> SIMD3<Float> {
         var sum = SIMD3<Float>.zero
-        for b in -1...1 { for a in -1...1 { sum += colors[(y + b) * width + x + a] } }
+        for b in -1...1 { for a in -1...1 { sum += color((y + b) * width + x + a) } }
         return sum / 9
     }
 }
@@ -156,7 +153,7 @@ extension Finder {
     /// of level faces and of others.
     public func pixels(of id: Int, at pixel: SIMD2<Float>, in look: Look, _ second: Look) -> (level: [(SIMD3<Float>, SIMD3<Float>)], other: [(SIMD3<Float>, SIMD3<Float>)], miss: Float)? {
         guard let k = parts.firstIndex(where: { $0.id == id }), let shape = parts[k].shape else { return nil }
-        let scene = look.scene, at = scene.turnedPoint(pixel), none = Evidence(values: [Int8](repeating: 0, count: scene.width * scene.height), map: [], ofTable: 0)
+        let scene = look.scene, at = scene.turnedPoint(pixel), none = Evidence(values: Field([Int8](repeating: 0, count: scene.width * scene.height)), map: Field([UInt8]()), ofTable: 0)
         let spots = scene.scan(shape, colors: evidence(parts[k].color, in: look).map, around: at, reach: 40, angles: (0..<72).map { Float($0) * .pi / 36 }, poses: Array(shape.poses.indices), limit: 16)
         let fits = Parallel.map(spots.count) { scene.fit(shape, spots[$0], evidence: none) }.compactMap { $0 }.filter { simd_distance($0.view.middle + scene.center, at) < 22 }
         guard let f = fits.max(by: { $0.marks.outline + $0.marks.inner * 0.5 < $1.marks.outline + $1.marks.inner * 0.5 }) else { return nil }
@@ -167,7 +164,7 @@ extension Finder {
             guard v.triangles[i] >= 0, (-4...4).allSatisfy({ d in v.triangles[i + d] >= 0 && v.triangles[i + d * w] >= 0 && v.marks[i + d / 2] == 0 && v.marks[i + d / 2 * w] == 0 }) else { continue }
             let q = SIMD2(Float(x) + 0.5, Float(y) + 0.5) + v.corner + scene.center
             guard q.x >= 0, q.y >= 0, Int(q.x) < scene.width, Int(q.y) < scene.height else { continue }
-            let j = Int(q.y) * scene.width + Int(q.x), c = (scene.table.colors[j], second.scene.table.colors[j])
+            let j = Int(q.y) * scene.width + Int(q.x), c = (scene.table.color(j), second.scene.table.color(j))
             if abs((turn * shape.normals[Int(v.triangles[i])]).z) > 0.8 { level.append(c) } else { other.append(c) }
         } }
         return (level, other, 1 - f.marks.outline)

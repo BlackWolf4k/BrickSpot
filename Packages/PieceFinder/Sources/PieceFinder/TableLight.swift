@@ -39,9 +39,10 @@ public struct ColorAreas: Sendable {
 
     init(_ s: TableScene) {
         let w = s.width, h = s.height, edges = EdgeMap(s).strength
-        let isEven = zip(s.colors, edges).map { c, e -> Bool in
+        let isEven = (0..<(w * h)).map { i -> Bool in
+            let c = s.color(i)
             // The table itself is of no interest.
-            e < Self.soft && !(c.min() > 0.88 && c.max() - c.min() < 0.07)
+            return edges[i] < Self.soft && !(c.min() > 0.88 && c.max() - c.min() < 0.07)
         }
         var isDone = [Bool](repeating: false, count: w * h), area: [Int] = []
         for seed in 0..<(w * h) where isEven[seed] && !isDone[seed] {
@@ -50,7 +51,7 @@ public struct ColorAreas: Sendable {
             isDone[seed] = true
             var head = 0, sum = SIMD3<Float>.zero, border = 0, sharp = 0
             while head < area.count {
-                let i = area[head], x = i % w, y = i / w, c = s.colors[i]
+                let i = area[head], x = i % w, y = i / w, c = s.color(i)
                 head += 1
                 sum += SIMD3(TableScene.tone(c.x), TableScene.tone(c.y), TableScene.tone(c.z))
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {

@@ -173,6 +173,9 @@ final class Spotter {
 
     /// Another recorded sample, when those are looked through.
     func showSample(_ step: Int) {
+        // What is still being measured belongs to the one before.
+        survey?.cancel()
+        camera.stand?.isFresh = false
         camera.showSample(step)
         flashes = (0, nil)
         takenCount = 0
@@ -326,15 +329,23 @@ final class Spotter {
         return insistsOnFlash || sureCount < left && flashes.count < 3 && flashes.last.map { s.glance.changes(since: $0).share() > 0.02 } ?? true
     }
 
+    /// So many parts are searched for at the same time when nobody is waiting: while the graphics processor compares one with the whole table,
+    /// the processor lays others exactly over their places.
+    private static let atOnce = 4
+
     /// Goes through whatever else the open page needs, while nobody is waiting for it: first everything in the best picture, then what is
     /// missing in the other one.
     private func lookAhead(_ finder: Finder) async {
         for v in seen?.views ?? [] {
-            for n in needs where n.element != wanted?.element.id {
-                await search(n.element, n.count, in: v, finder)
-                guard !Task.isCancelled else { return }
-                count()
+            await withTaskGroup(of: Void.self) { group in
+                for (i, n) in needs.filter({ $0.element != wanted?.element.id }).enumerated() {
+                    if i >= Self.atOnce { await group.next(); count() }
+                    guard !Task.isCancelled else { return }
+                    group.addTask { await self.search(n.element, n.count, in: v, finder) }
+                }
+                for await _ in group { count() }
             }
+            guard !Task.isCancelled else { return }
         }
         count()
         progress.isDone = true

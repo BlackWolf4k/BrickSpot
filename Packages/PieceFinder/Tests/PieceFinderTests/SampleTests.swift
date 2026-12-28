@@ -75,6 +75,21 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(finder.find(id, in: look).count == 1, "\(numbers[id])")
     }
 
+    /// The app looks for several parts at once, and measures the light and the camera meanwhile. All of it shares the graphics processor.
+    @Test func workAtTheSameTimeChangesNothing() async throws {
+        let (numbers, finder) = try #require(Self.kit), (live, _, _) = try pictures("10"), camera = Self.camera(live, "10"), light = finder.light(in: live, isFlash: false)
+        let ids = Set(try places("10").flatMap(\.elements)).sorted().compactMap { numbers.firstIndex(of: $0) }.prefix(12)
+        func words(_ id: Int, _ look: Look) -> String { finder.find(id, in: look).map { "\($0.middle) \($0.score) \($0.chance)" }.joined(separator: ", ") }
+        let look = Look(live, isFlash: false, camera: camera, light: light), alone = ids.map { words($0, look) }, stand = finder.survey(live, isFlash: false, known: camera)
+        let fresh = Look(live, isFlash: false, camera: camera, light: light)
+        await withTaskGroup(of: Bool.self) { group in
+            for (id, right) in zip(ids, alone) { group.addTask { words(id, fresh) == right } }
+            group.addTask { finder.survey(live, isFlash: false, known: camera) == stand }
+            group.addTask { (0..<5).allSatisfy { _ in finder.light(in: live, isFlash: false) == light } }
+            for await isSame in group { #expect(isSame) }
+        }
+    }
+
     @Test(arguments: ["01", "04", "09", "10"]) func photosFitTheLivePicture(name: String) throws {
         let m = try pictures(name).mapping
         #expect(m.quality > 0.5 && abs(m.matrix[0][0] - 1) < 0.01 && abs(m.matrix[1][1] - 1.05) < 0.01)

@@ -4,53 +4,38 @@ import simd
 /// A photo of loose bricks on a plain table, freed from uneven light: the table is 1 everywhere, black is 0.
 public struct TableScene: Sendable {
     public let width: Int, height: Int
-    /// Colour relative to the table around it, per pixel.
-    let colors: [SIMD3<Float>]
-    /// Brightness on a scale where equal steps look equal, from dark to light.
-    let tone: Plane
+    /// Colour relative to the table around it, and in the last place its brightness as in `tone`, per pixel.
+    let colors: Field<SIMD4<Float16>>
+    /// What kind of colour each pixel has, as in `Plastic.index`.
+    let kinds: Field<UInt16>
     /// How much light the table gets in each cell, compared with its lighter parts.
     private let light: [Float]
     /// Size of a cell in pixels.
     private let cell: Int
 
-    public init(_ p: Photo, cell: Int = 24) {
-        let w = p.width, h = p.height, cw = (w + cell - 1) / cell, ch = (h + cell - 1) / cell
+    /// As in `Programs`.
+    private struct Cells { let width: UInt32, height: UInt32, columns: UInt32, rows: UInt32, size: UInt32 }
+
+    /// `cell` can be 24 pixels at most.
+    public init(_ p: Photo, cell: Int = 24) { self.init(Field(p.pixels), width: p.width, height: p.height, cell: cell) }
+
+    /// `steps` make the picture.
+    init(_ pixels: Field<SIMD4<UInt8>>, width w: Int, height h: Int, cell: Int = 24, after steps: [Graphics.Step] = []) {
+        let cw = (w + cell - 1) / cell, ch = (h + cell - 1) / cell, cells = Cells(width: UInt32(w), height: UInt32(h), columns: UInt32(cw), rows: UInt32(ch), size: UInt32(cell))
         width = w; height = h
         self.cell = cell
         // The table is what the brightest and least colourful part of the picture shows; see `spread` for how it is followed into shadows.
-        let cells: [(color: SIMD3<Float>, level: Float)] = Parallel.map(cw * ch) { k in
-            let x0 = k % cw * cell, y0 = k / cw * cell
-            var found: [(Float, SIMD3<Float>)] = []
-            for y in stride(from: y0, to: min(h, y0 + cell), by: 2) { for x in stride(from: x0, to: min(w, x0 + cell), by: 2) {
-                let q = p.pixels[y * w + x], c = SIMD3(Float(q.x), Float(q.y), Float(q.z)) / 255
-                found.append((c.x * 0.3 + c.y * 0.59 + c.z * 0.11, c))
-            } }
-            found.sort { $0.0 < $1.0 }
-            // Neither the glare nor the bricks: a little below the brightest.
-            let part = found[(found.count * 80 / 100)..<(found.count * 95 / 100)]
-            let mean = part.reduce(SIMD3<Float>.zero) { $0 + $1.1 } / Float(max(1, part.count))
-            return (mean, mean.x * 0.3 + mean.y * 0.59 + mean.z * 0.11)
-        }
-        let table = Self.spread(cells, cw, ch)
-        var out = [SIMD3<Float>](repeating: .zero, count: w * h), tones = [Float](repeating: 0, count: w * h)
-        out.withUnsafeMutableBufferPointer { out in tones.withUnsafeMutableBufferPointer { tones in
-            nonisolated(unsafe) let out = out, tones = tones
-            DispatchQueue.concurrentPerform(iterations: h) { y in
-                let gy = min(Float(ch) - 1.001, max(0, (Float(y) + 0.5) / Float(cell) - 0.5)), j = Int(gy), fy = gy - Float(j)
-                for x in 0..<w {
-                    let gx = min(Float(cw) - 1.001, max(0, (Float(x) + 0.5) / Float(cell) - 0.5)), i = Int(gx), fx = gx - Float(i), k = j * cw + i
-                    let white = (table[k] * (1 - fx) + table[k + 1] * fx) * (1 - fy) + (table[k + cw] * (1 - fx) + table[k + cw + 1] * fx) * fy
-                    let q = p.pixels[y * w + x], c = SIMD3(Float(q.x), Float(q.y), Float(q.z)) / 255 / simd_max(white, SIMD3(repeating: 0.02))
-                    out[y * w + x] = c
-                    tones[y * w + x] = Self.tone(c.x * 0.3 + c.y * 0.59 + c.z * 0.11)
-                }
-            }
-        } }
-        colors = out
-        tone = Plane(width: w, height: h, values: tones)
+        let found = Field<SIMD4<Float>>(cw * ch)
+        Graphics.shared.run(steps + [.init("cells", [pixels, found], cells, over: (cw, ch))])
+        let table = Self.spread((0..<(cw * ch)).map { let c = SIMD3(found[$0].x, found[$0].y, found[$0].z); return (c, c.x * 0.3 + c.y * 0.59 + c.z * 0.11) }, cw, ch)
+        colors = Field(w * h); kinds = Field(w * h)
+        Graphics.shared.run([.init("even", [pixels, Field(table.map { SIMD4($0, 0) }), colors, kinds], cells, SIMD2(Plastic.low, Float(Plastic.bins) / (Plastic.high - Plastic.low)), over: (w, h))])
         let levels = table.map { $0.x * 0.3 + $0.y * 0.59 + $0.z * 0.11 }, most = max(0.01, levels.sorted()[levels.count * 90 / 100])
         light = levels.map { $0 / most }
     }
+
+    /// Red, green and blue of a pixel relative to the table around it.
+    @inline(__always) func color(_ i: Int) -> SIMD3<Float> { let c = SIMD4<Float>(colors[i]); return SIMD3(c.x, c.y, c.z) }
 
     /// How much light the table gets around a pixel: about 1 almost everywhere, less in a shadow.
     func light(at p: SIMD2<Float>) -> Float {

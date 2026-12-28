@@ -59,10 +59,10 @@ extension SearchScene {
             t.values[38 + (isLevel ? 0 : 6) + (e < -2 ? 0 : e < -1 ? 1 : e < 0 ? 2 : e < 0.5 ? 3 : e < 1 ? 4 : 5)] += area
             // A little inside, since pieces are never fitted perfectly.
             if isUnlikeTable, bare[i], v.triangles[k - 3] >= 0, v.triangles[k + 3] >= 0, v.triangles[k - 3 * w] >= 0, v.triangles[k + 3 * w] >= 0 { t.values[50] += area }
-            guard lines[i] > 0.25 else { continue }
+            guard edges.lines[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }
-            if !isKnown { t.values[35 + (lines[i] < 0.5 ? 0 : lines[i] < 0.8 ? 1 : 2)] += millimetre }
+            if !isKnown { t.values[35 + (edges.lines[i] < 0.5 ? 0 : edges.lines[i] < 0.8 ? 1 : 2)] += millimetre }
         } }
         return t
     }
@@ -77,7 +77,7 @@ extension SearchScene {
             for b in -reach...reach { for a in -reach...reach where a * a + b * b <= reach * reach {
                 let i = Int(q.x) + a, j = Int(q.y) + b
                 guard i >= 0, j >= 0, i < width, j < height else { continue }
-                let tone = table.tone.values[j * width + i]
+                let tone = Float(table.colors[j * width + i].w)
                 sum += tone; squares += tone * tone; n += 1
             } }
             return n > 60 ? sqrt(max(0, squares / n - sum * sum / (n * n))) : nil

@@ -16,8 +16,12 @@ public struct TableCamera: Sendable, Equatable {
         self.focal = focal; self.center = center; self.up = up; self.distance = distance
     }
 
-    /// The main camera of an iPhone sees like a 26 mm lens on a classic camera.
-    public static func focal(width: Int, height: Int, equivalent: Float = 26) -> Float { sqrt(Float(width * width + height * height)) * equivalent / 43.27 }
+    /// The main camera of an iPhone sees like a 26 mm lens on a classic camera. That is said of its whole picture, which is 4 : 3; from wide
+    /// pictures only a strip is missing at the top and at the bottom.
+    public static func focal(width: Int, height: Int, equivalent: Float = 26) -> Float {
+        let w = Float(max(width, height)), h = max(Float(min(width, height)), w * 0.75)
+        return sqrt(w * w + h * h) * equivalent / 43.27
+    }
 
     /// Pixels per millimetre on the table right below the camera.
     public var scale: Float { focal / distance }

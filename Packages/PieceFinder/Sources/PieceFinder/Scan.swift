@@ -10,13 +10,9 @@ public struct SearchScene: Sendable {
     /// Pixel below the camera in the turned picture.
     let center: SIMD2<Float>
     public let table: TableScene
-    /// What kind of colour each pixel has, as in `Plastic.index`.
-    let kinds: [UInt16]
     let edges: EdgeMap
-    /// 0 to 1: how clear a line runs through a pixel; only the crest of each line counts.
-    let lines: [Float]
     /// Where nothing but the plain table shows, in patches of some size: neither glare on plastic nor the seam between two pieces.
-    let bare: [Bool]
+    let bare: Field<Bool>
     let bank: LineBank
     private let turn: simd_quatf
 
@@ -42,64 +38,25 @@ public struct SearchScene: Sendable {
         let most = SIMD2(w, h) * (0.75 * f / focal)
         low = simd_max(low, -most).rounded(.down); high = simd_min(high, most).rounded(.up)
         center = -low
-        let ow = Int(high.x - low.x), oh = Int(high.y - low.y), back = turn.inverse, corner = low
-        var out = [SIMD4<UInt8>](repeating: SIMD4(0, 0, 0, 255), count: ow * oh)
-        picture.pixels.withUnsafeBufferPointer { source in
-            nonisolated(unsafe) let source = source
-            let pw = Int(w), ph = Int(h)
-            Parallel.rows(oh, &out, ow) { y, row in
-                for x in 0..<ow {
-                    let v = back.act(SIMD3((Float(x) + 0.5 + corner.x) / f, (Float(y) + 0.5 + corner.y) / f, 1))
-                    let p = SIMD2(v.x, v.y) / v.z * focal + middle - 0.5
-                    // Outside the photo everything goes on as at its rim.
-                    let q = simd_clamp(p, .zero, SIMD2(Float(pw) - 1.001, Float(ph) - 1.001)), i = Int(q.x), j = Int(q.y), fx = q.x - Float(i), fy = q.y - Float(j), k = j * pw + i
-                    func at(_ k: Int) -> SIMD4<Float> { SIMD4<Float>(source[k]) }
-                    let c = (at(k) * (1 - fx) + at(k + 1) * fx) * (1 - fy) + (at(k + pw) * (1 - fx) + at(k + pw + 1) * fx) * fy
-                    row[x] = SIMD4<UInt8>(c + 0.5)
-                }
-            }
-        }
-        let table = TableScene(Photo(width: ow, height: oh, pixels: out))
-        self.table = table
-        var kinds = [UInt16](repeating: 0, count: ow * oh)
-        table.colors.withUnsafeBufferPointer { c in
-            nonisolated(unsafe) let c = c
-            Parallel.rows(oh, &kinds, ow) { y, row in for x in 0..<ow { row[x] = UInt16(Plastic.index(c[y * ow + x])) } }
-        }
-        self.kinds = kinds
+        let ow = Int(high.x - low.x), oh = Int(high.y - low.y), turned = Field<SIMD4<UInt8>>(ow * oh)
+        let how = Turn(back: simd_float3x3(turn.inverse), corner: low, middle: middle, focal: f, photoFocal: focal, photoWidth: UInt32(picture.width), photoHeight: UInt32(picture.height), width: UInt32(ow))
+        table = TableScene(turned, width: ow, height: oh, after: [.init("straighten", [Field(picture.pixels), turned], how, over: (ow, oh))])
         overhead = Overhead(focal: f, distance: camera.distance)
-        let e = EdgeMap(table)
-        edges = e
-        lines = Self.lines(e)
+        edges = EdgeMap(table)
         bare = Self.bare(table)
-        bank = LineBank(e, lines)
+        bank = LineBank(edges)
     }
 
-    static func bare(_ t: TableScene) -> [Bool] {
-        let w = t.width, h = t.height, reach = 2
-        var map = [Bool](repeating: false, count: w * h)
-        t.colors.withUnsafeBufferPointer { c in
-            nonisolated(unsafe) let c = c
-            Parallel.rows(h, &map, w) { y, row in for x in 0..<w { let q = c[y * w + x], low = simd_reduce_min(q), high = simd_reduce_max(q); row[x] = low > 0.86 && high < 1.16 && high - low < 0.1 } }
-        }
+    /// As in `Programs`.
+    private struct Turn { let back: simd_float3x3, corner: SIMD2<Float>, middle: SIMD2<Float>, focal: Float, photoFocal: Float, photoWidth: UInt32, photoHeight: UInt32, width: UInt32 }
+    private struct Spread { let width: UInt32, height: UInt32, dx: Int32, dy: Int32, wanted: Int32 }
+
+    private static func bare(_ t: TableScene) -> Field<Bool> {
+        let w = t.width, h = t.height, map = Field<Bool>(w * h), other = Field<Bool>(w * h)
+        func spread(_ from: Field<Bool>, _ to: Field<Bool>, _ dx: Int32, _ dy: Int32, _ wanted: Int32) -> Graphics.Step { .init("spread", [from, to], Spread(width: UInt32(w), height: UInt32(h), dx: dx, dy: dy, wanted: wanted), over: (w, h)) }
         // What is left after taking away everything narrower than five pixels.
-        func pass(_ map: [Bool], along step: Int, all isAll: Bool) -> [Bool] {
-            var out = [Bool](repeating: false, count: w * h)
-            map.withUnsafeBufferPointer { m in
-                nonisolated(unsafe) let m = m
-                Parallel.rows(h, &out, w) { y, row in
-                    guard step == 1 || y >= reach && y < h - reach else { return }
-                    for x in (step == 1 ? reach : 0)..<(step == 1 ? w - reach : w) {
-                        let i = y * w + x
-                        var v = isAll
-                        for k in -reach...reach where m[i + k * step] != isAll { v = !isAll; break }
-                        row[x] = v
-                    }
-                }
-            }
-            return out
-        }
-        return pass(pass(pass(pass(map, along: 1, all: true), along: w, all: true), along: 1, all: false), along: w, all: false)
+        Graphics.shared.run([.init("bare", [t.colors, map], SIMD2(UInt32(w), UInt32(h)), over: (w, h)), spread(map, other, 1, 0, 1), spread(other, map, 0, 1, 1), spread(map, other, 1, 0, 0), spread(other, map, 0, 1, 0)])
+        return map
     }
 
     /// From the turned picture back to the pixel of the photo.
@@ -113,28 +70,6 @@ public struct SearchScene: Sendable {
         let v = turn.act(SIMD3((p.x - camera.center.x) / camera.focal, (p.y - camera.center.y) / camera.focal, 1))
         return SIMD2(v.x, v.y) / v.z * overhead.focal + center
     }
-
-    /// From barely visible to a clear edge, in doublings of brightness per pixel.
-    static let faint: Float = 0.03, clear: Float = 0.30
-
-    static func lines(_ e: EdgeMap) -> [Float] {
-        let w = e.width, h = e.height
-        var out = [Float](repeating: 0, count: w * h)
-        e.strength.withUnsafeBufferPointer { s in e.direction.withUnsafeBufferPointer { d in
-            nonisolated(unsafe) let s = s, d = d
-            Parallel.rows(h, &out, w) { y, row in
-                guard y > 1, y < h - 2 else { return }
-                for x in 2..<(w - 2) {
-                    let i = y * w + x, v = s[i]
-                    guard v > faint else { continue }
-                    let a = d[i], step = Int(a.x.rounded()) + Int(a.y.rounded()) * w
-                    guard v >= s[i + step], v > s[i - step] else { continue }
-                    row[x] = min(1, log2(v / faint) / log2(clear / faint))
-                }
-            }
-        } }
-        return out
-    }
 }
 
 /// Lines by direction at half the resolution, laid out so that many places can be compared with a pattern at once.
@@ -146,56 +81,28 @@ struct LineBank: Sendable {
 
     /// Cells are 2 × 2 half-size pixels; each of the four pixels in a cell has its own plane.
     let columns: Int, rows: Int, stride: Int, plane: Int
-    private(set) var values: [UInt8]
+    let values: Field<UInt8>
+    private let layout: Layout
 
-    init(_ e: EdgeMap, _ lines: [Float]) {
-        let w = e.width / 4 * 2, h = e.height / 4 * 2, dirs = Self.directions, full = e.width
-        columns = w / 2; rows = h / 2; stride = columns + 2 * Self.pad; plane = stride * (rows + 2 * Self.pad)
-        // Strongest line of each direction in every block of 2 × 2 pixels.
-        let small = Parallel.map(dirs) { o -> [UInt8] in
-            let angle = Float(o) * .pi / Float(dirs), axis = SIMD2(cos(angle), sin(angle))
-            // Full marks up to half a step off, nothing from one and a half steps.
-            var share = [Float](repeating: 0, count: 257)
-            for k in 0...256 { share[k] = max(0, min(1, 1.5 - acos(Float(k) / 256) / (.pi / Float(dirs)))) }
-            var out = [UInt8](repeating: 0, count: w * h)
-            for y in 0..<h { for x in 0..<w {
-                var best: Float = 0
-                for i in [2 * y * full + 2 * x, 2 * y * full + 2 * x + 1, (2 * y + 1) * full + 2 * x, (2 * y + 1) * full + 2 * x + 1] where lines[i] > 0 {
-                    best = max(best, lines[i] * share[Int(abs(simd_dot(e.direction[i], axis)) * 256)])
-                }
-                out[y * w + x] = UInt8(best * 255)
-            } }
-            return Self.spread(out, w, h)
-        }
-        var calm = [UInt8](repeating: 0, count: w * h)
-        for i in calm.indices { var m: UInt8 = 0; for o in small { m = max(m, o[i]) }; calm[i] = 255 - m }
-        values = [UInt8](repeating: 0, count: (dirs + 1) * 4 * plane)
-        for (k, m) in (small + [calm]).enumerated() { store(m, at: k, in: &values) }
+    /// As in `Programs`.
+    private struct Layout { let width: UInt32, columns: UInt32, rows: UInt32, stride: UInt32, plane: UInt32, pad: UInt32 }
+
+    /// What a line counts for a direction, by the cosine of the angle between: in full up to half a step off, nothing from one and a half steps.
+    private static let share = Field((0...256).map { max(0, min(1, 1.5 - acos(Float($0) / 256) / (.pi / Float(directions)))) })
+
+    init(_ e: EdgeMap) {
+        columns = e.width / 4; rows = e.height / 4; stride = columns + 2 * Self.pad; plane = stride * (rows + 2 * Self.pad)
+        layout = Layout(width: UInt32(e.width), columns: UInt32(columns), rows: UInt32(rows), stride: UInt32(stride), plane: UInt32(plane), pad: UInt32(Self.pad))
+        // Strongest line of each direction in every block of 2 × 2 pixels, eight bytes for each.
+        let small = Field<SIMD8<UInt8>>(columns * 2 * rows * 2)
+        values = Field((Self.directions + 1) * 4 * plane)
+        Graphics.shared.run([.init("directions", [e.lines, e.direction, small, Self.share], layout, over: (columns * 2, rows * 2)), .init("bank", [small, values], layout, over: (stride * 2, plane / stride * 2))])
     }
 
-    /// Largest value around each pixel.
-    private static func spread(_ v: [UInt8], _ w: Int, _ h: Int) -> [UInt8] {
-        var a = v, out = v
-        for y in 0..<h { for x in 0..<w { a[y * w + x] = max(v[y * w + x], v[y * w + max(0, x - 1)], v[y * w + min(w - 1, x + 1)]) } }
-        for y in 0..<h { for x in 0..<w { out[y * w + x] = max(a[y * w + x], a[max(0, y - 1) * w + x], a[min(h - 1, y + 1) * w + x]) } }
-        return out
-    }
-
-    /// Lays out what is known about the colour of a piece in the same way.
-    func colors(_ m: [UInt8]) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: 4 * plane)
-        store(m, at: 0, in: &out)
-        return out
-    }
-
-    private func store(_ m: [UInt8], at k: Int, in values: inout [UInt8]) {
-        let w = columns * 2, stride = stride, plane = plane, pad = Self.pad
-        values.withUnsafeMutableBufferPointer { out in
-            for sub in 0..<4 {
-                let start = (4 * k + sub) * plane
-                for y in 0..<rows { for x in 0..<columns { out[start + (y + pad) * stride + x + pad] = m[(2 * y + sub / 2) * w + 2 * x + sub % 2] } }
-            }
-        }
+    /// Lays out what the pixels say about the colour of a piece in the same way, as bytes; `values` are counted from `range`.x to `range`.y.
+    func laidOut(_ values: Field<Int8>, _ range: SIMD2<Int32>) -> (step: Graphics.Step, map: Field<UInt8>) {
+        let map = Field<UInt8>(4 * plane)
+        return (.init("layOut", [values, map], layout, range, over: (stride * 2, plane / stride * 2)), map)
     }
 
     /// Offset of a sample from the cell of the pattern's reference pixel.
@@ -219,7 +126,7 @@ struct Pattern: Sendable {
         var at: SIMD2<Float> { SIMD2(Float(x), Float(y)) / 16 }
         var angle: Float { Float(turn) / 1000 }
     }
-    private let samples: [Sample]
+    let samples: [Sample]
 
     /// `view` was made at half resolution.
     init?(_ view: PieceView, origin: SIMD2<Float>) {
@@ -324,7 +231,7 @@ extension SearchScene {
     }
 
     /// Compares a piece with every place in the picture, or in some tiles of it, turned every way, on each of its resting sides.
-    func scan(_ shape: Shape, colors: [UInt8], tiles: [Int]? = nil, limit: Int) -> [Guess] {
+    func scan(_ shape: Shape, colors: Field<UInt8>, tiles: [Int]? = nil, limit: Int) -> [Guess] {
         let half = overhead.scaled(0.5), tile = Self.tile, tilesX = (bank.columns + tile - 1) / tile, tilesY = (bank.rows + tile - 1) / tile, tiles = tiles ?? Array(0..<(tilesX * tilesY))
         // The farther from the middle of the picture, the more one sees of a piece's side. Ends of long pieces move faster.
         let reach = max(8, shape.radius * half.scale), step = min(Float(6) * .pi / 180, 2.4 / reach), turns = Int((2 * .pi / step).rounded(.up)), angle = 2 * Float.pi / Float(turns)
@@ -337,25 +244,43 @@ extension SearchScene {
         var drawings = Set<Drawing>()
         for p in poses.indices { for r in needed { for v in 0..<views { drawings.insert(drawing(poses[p], p, ring: r, view: v, half)) } } }
         let order = Array(drawings), patterns = Dictionary(uniqueKeysWithValues: zip(order, Parallel.map(order.count) { pattern(shape, order[$0], half) }))
-        let known = poses.indices.map { p in (0..<rings).map { r in (0..<views).map { v in
-            let d = drawing(poses[p], p, ring: r, view: v, half)
-            return (d.view, patterns[d] ?? nil)
+        // All patterns in one long list, and which of them stands in for which side, distance and turn.
+        var samples: [Pattern.Sample] = [], firsts: [Drawing: Int] = [:]
+        for d in order { if let p = patterns[d] ?? nil { firsts[d] = samples.count; samples += p.samples } }
+        guard !samples.isEmpty, !tiles.isEmpty else { return [] }
+        let known = poses.indices.flatMap { p in (0..<rings).flatMap { r in (0..<turns).map { k -> Turned in
+            let d = drawing(poses[p], p, ring: r, view: Int((Float(k) * angle / wide).rounded()) % views, half)
+            return Turned(first: Int32(firsts[d] ?? 0), count: Int32((patterns[d] ?? nil)?.samples.count ?? 0), angle: Float(k) * angle - Float(d.view) * wide)
         } } }
+        let spots = tiles.map { t in Spot(column: UInt32(t % tilesX * tile + LineBank.pad), row: UInt32(t / tilesX * tile + LineBank.pad), ring: UInt32(ringNumber(t)), azimuth: atan2(-away(t).y, away(t).x)) }
+        let tops = Field<UInt32>(poses.count * turns * tiles.count), fields: [any GraphicsField] = [bank.values, colors, Field(samples), Field(known), Field(spots), tops]
+        // One side at a time, so that the screen does not have to wait.
+        Graphics.shared.run(poses.indices.map { p in
+            .init("compare", fields, Scan(stride: UInt32(bank.stride), plane: UInt32(bank.plane), known: UInt32(p * rings * turns), turns: UInt32(turns), tops: UInt32(p * turns * tiles.count)), over: (tiles.count, turns), group: tile)
+        }, isLong: true)
         let found = Parallel.map(tiles.count) { n -> [Guess] in
-            let t = tiles[n], i0 = t % tilesX * tile, j0 = t / tilesX * tile, away = away(t), r = ringNumber(t), azimuth = atan2(-away.y, away.x)
             var out: [Guess] = []
             for p in poses.indices { for k in 0..<turns {
-                let (view, pattern) = known[p][r][Int((Float(k) * angle / wide).rounded()) % views]
-                guard let pattern, let b = best(pattern.offsets(turnedBy: azimuth + Float(k) * angle - Float(view) * wide, bank), colors, column: i0, row: j0, rows: tile) else { continue }
-                out.append(Guess(pose: p, angle: Float(k) * angle + azimuth, at: b.at, score: b.score))
+                let top = tops[(p * turns + k) * tiles.count + n], count = known[(p * rings + Int(spots[n].ring)) * turns + k].count, score = Float(top >> 16) / Float(255 * max(1, count))
+                guard score > Self.least else { continue }
+                let place = SIMD2(Float(tiles[n] % tilesX * tile + Int(top & 31)), Float(tiles[n] / tilesX * tile + 31 - Int(top >> 8 & 31)))
+                out.append(Guess(pose: p, angle: Float(k) * angle + spots[n].azimuth, at: place * 4, score: score))
             } }
             return Self.best(out, 40, step: angle)
         }
         return Self.best(found.flatMap { $0 }, limit, step: angle)
     }
 
+    /// As in `Programs`.
+    private struct Turned { let first: Int32, count: Int32, angle: Float }
+    private struct Spot { let column: UInt32, row: UInt32, ring: UInt32, azimuth: Float }
+    private struct Scan { let stride: UInt32, plane: UInt32, known: UInt32, turns: UInt32, tops: UInt32 }
+
+    /// How much of a pattern has to be there at least.
+    private static let least: Float = 0.4
+
     /// Compares a piece with the places at most `reach` pixels from `at`, turned by one of the given angles.
-    func scan(_ shape: Shape, colors: [UInt8], around at: SIMD2<Float>, reach: Float, angles: [Float], poses: [Int], limit: Int) -> [Guess] {
+    func scan(_ shape: Shape, colors: Field<UInt8>, around at: SIMD2<Float>, reach: Float, angles: [Float], poses: [Int], limit: Int) -> [Guess] {
         let half = overhead.scaled(0.5), away = (at - center) / 2, azimuth = atan2(-away.y, away.x), ring = Int((simd_length(away) / Self.ring).rounded()), wide = 2 * Float.pi / Float(Self.views), low = simd_max((at - reach) / 4, .zero), high = simd_min((at + reach) / 4, SIMD2(Float(bank.columns), Float(bank.rows)) - 1)
         guard low.x < high.x, low.y < high.y else { return [] }
         let i0 = Int(low.x), j0 = Int(low.y), rows = min(bank.rows - j0, Int(high.y) - j0 + 1), step = Float(6) * .pi / 180
@@ -398,13 +323,13 @@ extension SearchScene {
     }
 
     /// Best of 32 cells in each of the given rows; how much of the pattern is there, and the place in the turned picture.
-    private func best(_ offsets: (lines: [Int], colors: [Int]), _ colors: [UInt8], column: Int, row: Int, rows: Int) -> (at: SIMD2<Float>, score: Float)? {
+    private func best(_ offsets: (lines: [Int], colors: [Int]), _ colors: Field<UInt8>, column: Int, row: Int, rows: Int) -> (at: SIMD2<Float>, score: Float)? {
         withUnsafeTemporaryAllocation(of: SIMD32<UInt16>.self, capacity: rows) { sums in
             for j in 0..<rows { sums[j] = .zero }
             let start = (row + LineBank.pad) * bank.stride + column + LineBank.pad, stride = bank.stride
-            func add(_ values: [UInt8], _ offsets: [Int]) {
-                values.withUnsafeBufferPointer { values in
-                    let base = UnsafeRawPointer(values.baseAddress!) + start
+            func add(_ values: Field<UInt8>, _ offsets: [Int]) {
+                values.withPointer { values in
+                    let base = UnsafeRawPointer(values) + start
                     for o in offsets {
                         var at = base + o
                         for j in 0..<rows { sums[j] &+= SIMD32<UInt16>(truncatingIfNeeded: at.loadUnaligned(as: SIMD32<UInt8>.self)); at += stride }
@@ -415,7 +340,7 @@ extension SearchScene {
             var top: UInt16 = 0, found = 0
             for j in 0..<rows { let m = sums[j].max(); if m > top { top = m; found = j } }
             let score = Float(top) / Float(255 * (offsets.lines.count + offsets.colors.count))
-            guard score > 0.4 else { return nil }
+            guard score > Self.least else { return nil }
             var i = 0
             while sums[found][i] != top { i += 1 }
             return (SIMD2(Float(column + i), Float(row + found)) * 4, score)
@@ -435,23 +360,5 @@ extension SearchScene {
             if isNew, crowd < 5 { out.append(g); if out.count == limit { break } }
         }
         return out
-    }
-
-    /// What the pixels say about a colour, at half resolution, as bytes, laid out for the scan.
-    func colorMap(_ values: [Int8]) -> [UInt8] {
-        let w = bank.columns * 2, h = bank.rows * 2, full = table.width, low = Int(-2 * Evidence.steps), high = Int(0.7 * Evidence.steps), scale = 255 / Float(4 * (high - low))
-        var out = [UInt8](repeating: 0, count: w * h)
-        values.withUnsafeBufferPointer { v in
-            nonisolated(unsafe) let v = v
-            Parallel.rows(h, &out, w) { y, row in
-                for x in 0..<w {
-                    let i = 2 * y * full + 2 * x
-                    var sum = -4 * low
-                    for k in [i, i + 1, i + full, i + full + 1] { sum += max(low, min(high, Int(v[k]))) }
-                    row[x] = UInt8(Float(sum) * scale)
-                }
-            }
-        }
-        return bank.colors(out)
     }
 }

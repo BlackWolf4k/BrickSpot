@@ -15,13 +15,12 @@ public struct PhotoMapping: Sendable {
         // About 700 pixels wide is plenty, because many lines take part.
         func small(_ p: Photo) -> (Photo, Float) { var q = p, k: Float = 1; while q.width > 1000 { q = q.halved(); k *= 2 }; return (q, k) }
         let (a, ka) = small(photo), (b, kb) = small(frame)
-        let maps = Parallel.map(2) { k -> (EdgeMap, [Float]) in let e = EdgeMap(TableScene(k == 0 ? a : b)); return (e, SearchScene.lines(e)) }
-        let points = Self.points(maps[0].0, maps[0].1), target = maps[1]
+        let points = Self.points(EdgeMap(TableScene(a))), target = EdgeMap(TableScene(b))
         guard points.count > 150 else { return nil }
         // First roughly, in blocks of four pixels: how large, and how far off.
-        let w = target.0.width / 4, h = target.0.height / 4
+        let w = target.width / 4, h = target.height / 4
         var near = [Float](repeating: 0, count: w * h)
-        for y in 0..<(h * 4) { for x in 0..<(w * 4) { near[y / 4 * w + x / 4] = max(near[y / 4 * w + x / 4], target.1[y * target.0.width + x]) } }
+        for y in 0..<(h * 4) { for x in 0..<(w * 4) { near[y / 4 * w + x / 4] = max(near[y / 4 * w + x / 4], target.lines[y * target.width + x]) } }
         let soft = Plane(width: w, height: h, values: near).softened(1).values, start = Float(b.width) / Float(a.width), middle = SIMD2(Float(a.width), Float(a.height)) / 2, aim = SIMD2(Float(b.width), Float(b.height)) / 2
         /// Best shift, in blocks, for one size of the photo.
         @Sendable func best(_ size: SIMD2<Float>, around c: SIMD2<Int>, _ reach: Int) -> (score: Float, shift: SIMD2<Int>) {
@@ -70,12 +69,12 @@ public struct PhotoMapping: Sendable {
     }
 
     /// Clear points on lines, spread over the whole picture.
-    private static func points(_ e: EdgeMap, _ lines: [Float]) -> [(at: SIMD2<Float>, normal: SIMD2<Float>)] {
+    private static func points(_ e: EdgeMap) -> [(at: SIMD2<Float>, normal: SIMD2<Float>)] {
         let cell = 24, w = e.width, h = e.height
         var out: [(at: SIMD2<Float>, normal: SIMD2<Float>)] = []
         for cy in 0..<(h / cell) { for cx in 0..<(w / cell) {
             var found: [(Float, Int)] = []
-            for y in max(4, cy * cell)..<min(h - 4, (cy + 1) * cell) { for x in max(4, cx * cell)..<min(w - 4, (cx + 1) * cell) where lines[y * w + x] > 0.5 { found.append((lines[y * w + x], y * w + x)) } }
+            for y in max(4, cy * cell)..<min(h - 4, (cy + 1) * cell) { for x in max(4, cx * cell)..<min(w - 4, (cx + 1) * cell) where e.lines[y * w + x] > 0.5 { found.append((e.lines[y * w + x], y * w + x)) } }
             guard !found.isEmpty else { continue }
             for k in stride(from: 0, to: found.count, by: max(1, found.count / 4)) { let i = found[k].1; out.append((SIMD2(Float(i % w) + 0.5, Float(i / w) + 0.5), e.direction[i])) }
         } }
@@ -83,13 +82,12 @@ public struct PhotoMapping: Sendable {
     }
 
     /// Distance to the clearest line of about the same direction along the normal.
-    private static func line(_ target: (EdgeMap, [Float]), near p: SIMD2<Float>, _ n: SIMD2<Float>, reach: Int) -> Float? {
-        let (e, lines) = target
+    private static func line(_ e: EdgeMap, near p: SIMD2<Float>, _ n: SIMD2<Float>, reach: Int) -> Float? {
         var best: Float = 0, distance: Float = 0
         for k in -reach...reach {
             let q = p + n * Float(k), x = Int(q.x), y = Int(q.y)
             guard q.x >= 0, q.y >= 0, x < e.width, y < e.height else { continue }
-            let i = y * e.width + x, v = lines[i]
+            let i = y * e.width + x, v = e.lines[i]
             guard v > 0.2, abs(simd_dot(e.direction[i], n)) > 0.9 else { continue }
             let near = Float(k) / Float(reach + 1), s = v * (1 - near * near)
             // The crest is somewhere in this pixel.

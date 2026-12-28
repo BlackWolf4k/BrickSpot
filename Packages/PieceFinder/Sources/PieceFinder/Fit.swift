@@ -33,7 +33,7 @@ extension SearchScene {
         for k in -reach...reach {
             let d = Float(k), q = p + n * d, x = Int(q.x), y = Int(q.y)
             guard q.x >= 0, q.y >= 0, x < w, y < h else { continue }
-            let i = y * w + x, v = lines[i]
+            let i = y * w + x, v = edges.lines[i]
             guard v > 0 else { continue }
             let along = abs(simd_dot(edges.direction[i], n))
             guard along > 0.8 else { continue }
@@ -65,13 +65,13 @@ extension SearchScene {
             let lean = size > 1e-5 ? simd_quatf(angle: size, axis: SIMD3(tilt.x, tilt.y, 0) / size) : simd_quatf(angle: 0, axis: SIMD3(0, 0, 1))
             return Placement(turn: lean * turn, at: SIMD3(place.x, place.y, pose.height + rise))
         }
-        /// Moves the piece in x and y and turns it; when free, also lifts and tilts it.
-        func adjust(_ v: PieceView, reach: Int, free isFree: Bool, times: Int) -> Bool {
+        /// Moves the piece in x and y and turns it; when free, also lifts and tilts it. Each time, its lines may be so many pixels off.
+        func adjust(_ v: PieceView, reaches: [Int], free isFree: Bool) -> Bool {
             var points = v.outline, weights = [Float](repeating: 1, count: points.count)
             for p in v.inner where p.strength > 0.3 { points.append(p); weights.append(0.35 * p.strength) }
-            // Move the drawn points along with the piece instead of drawing it anew each time.
+            // Move the drawn points along with the piece instead of drawing it anew each time, which takes much longer.
             var spots = points.map { overhead.place($0.at, height: $0.height) }
-            for _ in 0..<times {
+            for reach in reaches {
                 let middle = SIMD3(place.x, place.y, pose.height + rise)
                 var a = [Float](repeating: 0, count: 36), b = [Float](repeating: 0, count: 6)
                 for (k, p) in points.enumerated() {
@@ -91,20 +91,19 @@ extension SearchScene {
                 place.x += d[0]; place.y += d[1]; rise += d[2]; tilt += SIMD2(d[3], d[4]); yaw += d[5]
                 let moved = SIMD3(place.x, place.y, pose.height + rise)
                 for k in spots.indices { spots[k] = turn.act(spots[k] - middle) + moved }
+                // Counter-clockwise on the table; y points down in the picture.
+                let c = cos(d[5]), n = sin(d[5])
+                for k in points.indices { let o = points[k].normal; points[k].normal = SIMD2(o.x * c + o.y * n, o.y * c - o.x * n) }
             }
             return true
         }
         // Lying flat on the table, as most pieces do.
-        for (reach, times) in [(7, 2), (5, 2), (3, 2)] {
-            guard let v = PieceView(shape, placement(), overhead, margin: 4), adjust(v, reach: reach, free: false, times: times) else { return nil }
-        }
+        guard let start = PieceView(shape, placement(), overhead, margin: 4), adjust(start, reaches: [7, 7, 5, 5, 3, 3], free: false) else { return nil }
         guard let view = PieceView(shape, placement(), overhead, margin: 6) else { return nil }
         let flat = Fit(pose: guess.pose, placement: placement(), tilt: .zero, rise: 0, view: view, marks: marks(view, evidence))
         guard flat.marks.outline < 0.9, flat.marks.share > 0.05 else { return flat }
         // Otherwise it may lean on another piece.
-        for reach in [5, 4, 3] {
-            guard let v = PieceView(shape, placement(), overhead, margin: 4), adjust(v, reach: reach, free: true, times: 2) else { return flat }
-        }
+        guard adjust(view, reaches: [5, 5, 4, 4, 3, 3], free: true) else { return flat }
         // Nothing can sink into the table.
         let turn = placement().turn, lowest = shape.corners.reduce(Float.infinity) { min($0, turn.act($1).z) } + pose.height + rise
         if lowest < 0 { rise -= lowest }
@@ -153,10 +152,10 @@ extension SearchScene {
             guard q.x >= 0, q.y >= 0, Int(q.x) < width, Int(q.y) < height else { continue }
             area += 1
             color += max(-2.5, min(1, evidence[i]))
-            guard lines[i] > 0.25 else { continue }
+            guard edges.lines[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }
-            if !isKnown { stray += lines[i] }
+            if !isKnown { stray += edges.lines[i] }
         } }
         m.color = color / Float(max(1, area))
         m.stray = stray / Float(max(1, v.outline.count))

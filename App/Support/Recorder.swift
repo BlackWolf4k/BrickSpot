@@ -7,7 +7,7 @@ import SwiftUI
 /// `Storage`; only words are written here.
 ///
 /// `BrickSpot -record <folder> [-camera <part of its name>]` does what is written to `<folder>/do.txt`, one command per line:
-/// `frame <name>`, `photo <name>`, `flash <name>`, `film <name> <seconds>`, `rest`, `wake`, `quit`.
+/// `frame <name>`, `photo <name>`, `flash <name>`, `film <name> <seconds> [flash]` with a photo with flash in the middle, `rest`, `wake`, `quit`.
 @Observable
 final class Recorder {
     static var isWanted: Bool { Settings.argument("record") != nil }
@@ -44,7 +44,10 @@ final class Recorder {
                 case "film":
                     let seconds = words.count > 2 ? Double(words[2]) ?? 5 : 5
                     camera.film(true)
-                    try? await Task.sleep(for: .seconds(seconds + 2.5))
+                    try? await Task.sleep(for: .seconds(seconds / 2))
+                    if words.last == "flash" { await keep(await camera.photo(flash: true)?.file, "\(name)_flash.jpg") }
+                    // The last pieces of the film take a moment to be complete.
+                    try? await Task.sleep(for: .seconds(seconds / 2 + 2.5))
                     await keep(await camera.clip(seconds: seconds), "\(name).mp4")
                     camera.film(false)
                 case "rest": camera.stop()
