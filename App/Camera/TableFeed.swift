@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import PieceFinder
 import QuartzCore
@@ -72,9 +73,18 @@ nonisolated final class SampleFeed: TableFeed, @unchecked Sendable {
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         context.setFillColor(color)
         context.fill(CGRect(x: rect.minX * w, y: (1 - rect.maxY) * h, width: rect.width * w, height: rect.height * h))
-        guard let new = context.makeImage() else { return }
-        lock.withLock { shown = Self.buffer(new) }
-        layer.contents = new
+        if let new = context.makeImage() { replace(new) }
+    }
+
+    /// Changes the whole live picture, as if the camera had been moved or paused.
+    func edit(_ change: (CIImage) -> CIImage) {
+        guard let image = layer.contents.map({ CIImage(cgImage: $0 as! CGImage) }) else { return }
+        if let new = CIContext().createCGImage(change(image.clampedToExtent()), from: image.extent) { replace(new) }
+    }
+
+    private func replace(_ image: CGImage) {
+        lock.withLock { shown = Self.buffer(image) }
+        layer.contents = image
     }
     #endif
 

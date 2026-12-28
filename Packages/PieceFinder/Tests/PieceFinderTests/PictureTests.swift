@@ -32,6 +32,29 @@ import simd
         #expect(!changes.reachesIn)
     }
 
+    @Test func changesNextToAPieceAreTold() {
+        let changes = Glance(picture { paint(&$0, 200..<280, 160..<200, 255); paint(&$0, 400..<480, 300..<340, 255) }).changes(since: Glance(picture { paint(&$0, 200..<280, 160..<200, 40); paint(&$0, 400..<480, 300..<340, 40) }))
+        func box(_ x: ClosedRange<Float>, _ y: ClosedRange<Float>) -> [SIMD2<Float>] { [SIMD2(x.lowerBound, y.lowerBound), SIMD2(x.upperBound, y.lowerBound), SIMD2(x.upperBound, y.upperBound), SIMD2(x.lowerBound, y.upperBound)].map { $0 / SIMD2(640, 480) } }
+        let one = box(200...280, 160...200), other = box(400...480, 300...340)
+        #expect(changes.share(outside: []) == changes.share())
+        #expect(abs(changes.share(outside: [one]) - changes.share() / 2) < 0.003)
+        #expect(changes.share(outside: [one, other]) == 0)
+    }
+
+    @Test func movedCameraIsNoArm() {
+        func bricks(movedBy m: Int) -> Photo { picture { p in for y in 0..<12 { for x in 0..<16 { paint(&p, (x * 40 + 4 + m)..<(x * 40 + 22 + m), (y * 40 + 6)..<(y * 40 + 28), UInt8(40 + (x * 7 + y * 5) % 11 * 12)) } } } }
+        #expect(Glance(bricks(movedBy: 10)).changes(since: Glance(bricks(movedBy: 0))).isAllOver)
+        let arm = Glance(picture { paint(&$0, 0..<300, 200..<290, 150) }).changes(since: Glance(picture()))
+        #expect(arm.reachesIn && !arm.isAllOver)
+        #expect(!Glance(picture()).changes(since: Glance(picture())).isAllOver)
+    }
+
+    @Test func pausedCameraIsBlurred() {
+        #expect(!picture().isBlurred)
+        let soft = (0..<(640 * 480)).map { k -> SIMD4<UInt8> in let v = UInt8(130 + 70 * sin(Float(k % 640) / 60) * cos(Float(k / 640) / 60)); return SIMD4(v, v, v, 255) }
+        #expect(Photo(width: 640, height: 480, pixels: soft).isBlurred)
+    }
+
     @Test func armReachesIn() {
         #expect(Glance(picture { paint(&$0, 0..<300, 200..<290, 150) }).changes(since: Glance(picture())).reachesIn)
         // Of the same size, but in the middle of the table.

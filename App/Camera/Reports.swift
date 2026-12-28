@@ -36,9 +36,11 @@ actor ReportBook {
     private let folder: URL?
 
     private init() {
-        // Next to the part library, because that is where the project is; scripted runs name another one.
-        folder = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["reports"].map { URL(fileURLWithPath: "\($0)") }
-            ?? zip(ProjectFolder.places("Reports"), ProjectFolder.places("Library")).first { FileManager.default.fileExists(atPath: $0.1.path) }?.0
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        // Next to the part library, because that is where the project is. What a script makes up does not belong there: it names another folder,
+        // or nothing is kept.
+        folder = if let name = arguments["reports"] { URL(fileURLWithPath: "\(name)") } else if arguments["tour"] != nil { nil }
+        else { zip(ProjectFolder.places("Reports"), ProjectFolder.places("Library")).first { FileManager.default.fileExists(atPath: $0.1.path) }?.0 }
     }
 
     /// `photos` are the pictures the search used, by the ending of their names.

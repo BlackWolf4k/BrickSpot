@@ -17,6 +17,8 @@ final class Spotter {
         /// Finding out how the camera stands, which has to be done once.
         case measuring
         case dark
+        /// The iPhone has paused its camera, and only shows a still picture.
+        case paused
         /// Nothing to go by: no bricks in the picture.
         case empty
         /// The part library, which knows the shapes, is missing.
@@ -204,8 +206,9 @@ final class Spotter {
         var size: SIMD2<Float> { SIMD2(Float(picture.width), Float(picture.height)) }
     }
 
-    /// From this share of the picture on, the table is not the same any more.
-    private static let change: Float = 0.004
+    /// From these shares of the picture on, the table is not the same any more, and so much is another that nobody just took or moved a few
+    /// pieces: the camera or the light has changed, or the whole table was swept.
+    private static let change: Float = 0.004, upheaval: Float = 0.06
 
     /// Goes on with what matters most now.
     private func restart() {
@@ -223,7 +226,11 @@ final class Spotter {
             try? await Task.sleep(for: .milliseconds(250))
         }
         while !Task.isCancelled {
-            guard await see(feed, finder) else { try? await Task.sleep(for: .milliseconds(300)); continue }
+            guard await see(feed, finder) else {
+                try? await Task.sleep(for: .milliseconds(300))
+                restIfQuiet()
+                continue
+            }
             await hunt(feed, finder)
             guard !Task.isCancelled else { return }
             // Any lower, and macOS would leave it to the slow cores.
@@ -237,6 +244,7 @@ final class Spotter {
     /// Makes sure that `seen` is the table as it is now: what is known already if nothing has changed, or else a new look at it in room light.
     private func see(_ feed: any TableFeed, _ finder: Finder) async -> Bool {
         if var s = seen, let now = camera.glance, now.changes(since: s.glance).share() < Self.change, !s.views.isEmpty {
+            isInSight()
             // Only the camera may turn out to stand differently.
             guard let stand = camera.stand?.camera, s.views.contains(where: { stand.isNotably(differentFrom: $0.look.scene.camera) }) else { return true }
             let room = await roomLook(s)
@@ -247,18 +255,25 @@ final class Spotter {
             seen = s
             return true
         }
-        guard let glance = await camera.calm(), let frame = feed.frame, !Task.isCancelled else { return false }
-        // Too much for a few pieces: the camera or the light is another, or the whole table was swept.
-        if let old = seen, glance.changes(since: old.glance).share() > 0.06 { memory.forget() }
+        guard let glance = await camera.calm(), let frame = feed.frame, let picture = await Self.photo(frame), !Task.isCancelled else { return false }
         var s = Seen(glance: glance)
-        if !s.isDark, let picture = await Self.photo(frame), let look = await look(picture, isFlash: false, focal: nil, finder) { s.views = [View(picture: picture, isFlash: false, look: look)] }
+        if !s.isDark, await camera.isPaused(picture) {
+            // What is known stays known until the picture moves again.
+            if !Task.isCancelled { phase = .paused }
+            return false
+        }
+        if let old = seen, glance.changes(since: old.glance).share() > Self.upheaval { memory.forget() }
+        if !s.isDark, let look = await look(picture, isFlash: false, focal: nil, finder) { s.views = [View(picture: picture, isFlash: false, look: look)] }
         guard !Task.isCancelled else { return false }
         memory.begin(glance)
         seen = s
-        if s.views.isEmpty { phase = s.isDark ? .dark : .empty } else if [.dark, .empty, .measuring].contains(phase) { phase = wanted == nil ? .done : .looking }
+        if s.views.isEmpty { phase = s.isDark ? .dark : .empty } else { isInSight() }
         count()
         return true
     }
+
+    /// Nothing keeps the table from being searched any more.
+    private func isInSight() { if [.dark, .paused, .empty, .measuring].contains(phase) { phase = wanted == nil ? .done : .looking } }
 
     /// Finds the picked piece, whatever that takes.
     private func hunt(_ feed: any TableFeed, _ finder: Finder) async {
@@ -399,8 +414,9 @@ final class Spotter {
             missed = 0
             calm = now.changes(since: before).share() < 0.003 ? calm + 1 : 0
             before = now
-            let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && calm < 40
-            updateLights(changes, isSettled: calm >= 3 && !hasArm, s)
+            let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && !changes.isAllOver && calm < 40
+            // Whoever takes a piece does not change much else.
+            updateLights(changes, isSettled: calm >= 3 && !hasArm && changes.share(outside: lights.map(\.outline)) < Self.upheaval, s)
             if untilCalm {
                 if left <= 0 { return false }
                 if calm >= 2, !hasArm { return true }
@@ -408,10 +424,14 @@ final class Spotter {
                 lastStir = .now
                 return false
             }
-            let quiet = lastStir.duration(to: .now)
-            if quiet > Capture.restsAfter || quiet > Capture.restsUnseenAfter && !NSApp.occlusionState.contains(.visible) { close(for: .resting); work?.cancel() }
+            restIfQuiet()
         }
         return false
+    }
+
+    private func restIfQuiet() {
+        let quiet = lastStir.duration(to: .now)
+        if !Task.isCancelled, quiet > Capture.restsAfter || quiet > Capture.restsUnseenAfter && !NSApp.occlusionState.contains(.visible) { close(for: .resting); work?.cancel() }
     }
 
     private func updateLights(_ changes: [Bool], isSettled: Bool, _ s: Seen) {

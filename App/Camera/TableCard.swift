@@ -199,6 +199,7 @@ private struct TableProblem: View {
         switch phase {
         case .measuring: StatusLine(.busy, "Working out where the camera stands. This is only needed the first time.")
         case .dark: StatusLine(.plain("eye.slash"), "Too dark to see anything. Is the lens covered?")
+        case .paused: StatusLine(.plain("pause.circle"), "The iPhone has paused its camera, so the picture stands still. Tap Resume on the iPhone, or lock it again.")
         case .empty: StatusLine(.plain("questionmark.square.dashed"), "No bricks in sight. Spread some on a white surface, with the camera about 30 cm above it and pointing straight down.")
         case .blind: StatusLine(.plain("shippingbox"), "The part library is missing. BrickSpot has to stay in the folder that also holds “Library”.")
         default: EmptyView()

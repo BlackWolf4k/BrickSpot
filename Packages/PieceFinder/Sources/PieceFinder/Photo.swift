@@ -65,6 +65,18 @@ public struct Photo: Sendable {
         }
     }
 
+    /// Nothing in the picture has a sharp edge. With bricks in sight, at least one pixel in twenty lies next to one.
+    public var isBlurred: Bool {
+        var edges = 0, all = 0
+        pixels.withUnsafeBufferPointer { p in
+            for y in stride(from: 0, to: height, by: 8) { for i in (y * width)..<max(y * width, (y + 1) * width - 2) {
+                all += 1
+                if abs(Int(p[i].y) - Int(p[i + 2].y)) > 12 { edges += 1 }
+            } }
+        }
+        return edges * 1000 < all
+    }
+
     /// Every pixel is the average of a 2 × 2 block.
     func halved() -> Photo {
         let w = width / 2, h = height / 2

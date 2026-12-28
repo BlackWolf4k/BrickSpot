@@ -3,7 +3,7 @@ import Foundation
 import simd
 
 /// A tiny version of a frame, to notice when something on the table changes.
-public struct Glance: Sendable {
+public struct Glance: Sendable, Equatable {
     public static let columns = 64, rows = 48
 
     /// Average brightness of every cell, on a scale where equal steps look equal.
@@ -47,24 +47,44 @@ public struct Glance: Sendable {
         let d = zip(tones, other.tones).map { $0 - $1 }, shift = d.sorted()[d.count / 2]
         return d.map { abs($0 - shift) > 0.16 }
     }
+
+    /// The cells whose middle lies within an outline given in the unit square; if it is smaller than a cell, the one below its middle.
+    fileprivate static func cells(within outline: [SIMD2<Float>]) -> [Int] {
+        var out: [Int] = []
+        for j in 0..<rows { for i in 0..<columns {
+            // Even-odd rule.
+            let p = SIMD2((Float(i) + 0.5) / Float(columns), (Float(j) + 0.5) / Float(rows))
+            var isIn = false, b = outline[outline.count - 1]
+            for a in outline { if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isIn.toggle() }; b = a }
+            if isIn { out.append(j * columns + i) }
+        } }
+        guard out.isEmpty else { return out }
+        let m = outline.reduce(.zero, +) / Float(outline.count)
+        return [min(rows - 1, max(0, Int(m.y * Float(rows)))) * columns + min(columns - 1, max(0, Int(m.x * Float(columns))))]
+    }
 }
 
 extension Array where Element == Bool {
     /// Share of the cells of a `Glance` that are set, all over or within an outline given in the unit square.
     public func share(within outline: [SIMD2<Float>]? = nil) -> Float {
         guard let outline, outline.count > 2 else { return Float(count { $0 }) / Float(Swift.max(1, count)) }
-        var all = 0, on = 0
-        for j in 0..<Glance.rows { for i in 0..<Glance.columns {
-            // Even-odd rule for the middle of the cell.
-            let p = SIMD2((Float(i) + 0.5) / Float(Glance.columns), (Float(j) + 0.5) / Float(Glance.rows))
-            var isIn = false, b = outline[outline.count - 1]
-            for a in outline { if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isIn.toggle() }; b = a }
-            if isIn { all += 1; if self[j * Glance.columns + i] { on += 1 } }
-        } }
-        if all > 0 { return Float(on) / Float(all) }
-        // Smaller than a cell: the one below its middle.
-        let m = outline.reduce(.zero, +) / Float(outline.count), i = Swift.min(Glance.columns - 1, Swift.max(0, Int(m.x * Float(Glance.columns)))), j = Swift.min(Glance.rows - 1, Swift.max(0, Int(m.y * Float(Glance.rows))))
-        return self[j * Glance.columns + i] ? 1 : 0
+        let cells = Glance.cells(within: outline)
+        return Float(cells.count { self[$0] }) / Float(cells.count)
+    }
+
+    /// Share of all cells that are set and lie in none of the outlines.
+    public func share(outside outlines: [[SIMD2<Float>]]) -> Float {
+        var rest = self
+        for o in outlines where o.count > 2 { for i in Glance.cells(within: o) { rest[i] = false } }
+        return rest.share()
+    }
+
+    /// Nearly every part of the picture looks different, as when the camera is moved. Even both arms leave more of it as it was.
+    public var isAllOver: Bool {
+        guard count == Glance.columns * Glance.rows else { return false }
+        var fields = [Int](repeating: 0, count: 12)
+        for i in indices where self[i] { fields[i / Glance.columns * 3 / Glance.rows * 4 + i % Glance.columns * 4 / Glance.columns] += 1 }
+        return fields.count { $0 > count / 12 / 32 } > 8
     }
 
     /// Something large reaches in from the rim of the picture, most likely an arm.

@@ -94,6 +94,15 @@ final class CameraLink {
         return last
     }
 
+    /// An iPhone that has paused its camera keeps sending the last picture, blurred. At work, no camera ever takes the same picture twice.
+    func isPaused(_ picture: Photo) async -> Bool {
+        guard await Self.isBlurred(picture), let before = glance else { return false }
+        try? await Task.sleep(for: .milliseconds(300))
+        return glance == before
+    }
+
+    @concurrent private static func isBlurred(_ p: Photo) async -> Bool { p.isBlurred }
+
     func turnPicture() {
         turns = (turns + 1) % 4
         if let id = opened { Settings.set(turns, for: "Turns \(id)") }

@@ -89,7 +89,7 @@ enum Tour {
             case "settle":
                 let start = ContinuousClock.now
                 try? await Task.sleep(for: .milliseconds(30))
-                func isSettled() -> Bool { model.spotter.camera.state == .live ? [.done, .dark, .empty].contains(model.spotter.phase) : model.spotter.camera.state != .waking }
+                func isSettled() -> Bool { model.spotter.camera.state == .live ? [.done, .dark, .paused, .empty].contains(model.spotter.phase) : model.spotter.camera.state != .waking }
                 while !isSettled(), start.duration(to: .now) < .seconds(number(1, or: 25)) { try? await Task.sleep(for: .milliseconds(10)) }
                 print("settled:", model.spotter.camera.state, model.spotter.phase, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             // Until everything the open page needs has been searched for
@@ -99,7 +99,7 @@ enum Tour {
                 print("settled: page", model.reader?.page ?? 0, model.spotter.progress, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "tell":
                 let s = model.spotter
-                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
+                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
             case "rate":
                 guard let camera = model.spotter.camera.feed as? LiveCamera else { break }
                 func work() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
@@ -121,6 +121,9 @@ enum Tour {
                 let xs = lit[k].outline.map { CGFloat($0.x) }, ys = lit[k].outline.map { CGFloat($0.y) }
                 (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
             case "arm": (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
+            // The camera is moved by shares of the picture, or paused; `sample 0` brings everything back
+            case "shift": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.transformed(by: CGAffineTransform(translationX: number(1, or: 0.05) * 1920, y: number(2, or: 0.05) * 1440)) }
+            case "pause": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingGaussianBlur(sigma: 40) }
             // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back; `deny 0` rejects a light, `reject` the last piece
             case "double":
                 pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5))
@@ -180,7 +183,8 @@ enum Tour {
     /// An element as if it had been clicked in the parts list, or in the box of a step that needs `count`.
     private static func target(_ number: String, _ count: Int?, in reader: Reader?) -> PieceTarget? {
         guard let reader, let pointer = reader.pointer, let element = pointer.index.elements.first(where: { $0.number == number }) else { return nil }
-        for (page, content) in pointer.index.pages {
+        // On the open page if it is needed there, or else where it is needed first.
+        for (page, content) in pointer.index.pages.sorted(by: { ($0.key == reader.page ? 0 : 1, $0.key) < ($1.key == reader.page ? 0 : 1, $1.key) }) {
             if let spot = content.spots.first(where: { $0.element == element.id && (count == nil || $0.step != nil && $0.quantity == count) }), let hit = pointer.hit(at: CGPoint(x: spot.rect.midX, y: spot.rect.midY), page: page) { return reader.target(element, from: hit) }
         }
         return nil
