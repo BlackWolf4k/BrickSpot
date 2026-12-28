@@ -11,8 +11,8 @@ xcuserdata/
 /Manuals/*/*.pdf
 *.brickindex
 
-# What the user reports about the search, with pictures of the table
-/Reports/
+# Where the app keeps what it collects, which says something about the user's home
+/Config/storage.json
 
 # The certificate BrickSpot is signed with
 /Config/*.keychain-db

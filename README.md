@@ -10,7 +10,7 @@ Double-click `BrickSpot.app`. It opens the manual in the `Manuals` folder by its
 
 - macOS asks once whether BrickSpot may open files in your Documents folder, and once whether it may use the camera. It needs both.
 - A new manual is read through once, which takes about a minute for set 10367. The result is saved next to the PDF as a `.brickindex` file.
-- The app has to stay in this folder, because it also uses `Library`, `Samples` and `Reports`.
+- The app has to stay in this folder, because it also uses `Library`, `Samples` and `Config`.
 
 ## Set up the camera
 
@@ -49,7 +49,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 
 **A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same. Take a piece, and its light goes out and is counted.
 
-What you say about the lights is kept in the `Reports` folder with the pictures of that moment, so that the search can be improved with it. It stays on this Mac and is not part of the git repository.
+What you say about the lights can be kept, with the pictures of that moment, so that the search can be improved with it. See "What is collected".
 
 ## How a piece is found
 
@@ -90,6 +90,22 @@ After changing a number, run `./build-app.sh`.
 
 An iPhone 14 offers a Mac 1920 × 1440 at most, at 30 or 60 frames per second. That is as wide as 1080p and shows a third more of the table.
 
+## What is collected
+
+Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot sends what you say about the lights, and pictures of the table, to a folder on another computer of yours, such as a NAS:
+
+```json
+{ "host": "nas", "path": "/home/bricks", "gigabytes": 25 }
+```
+
+- `host` is what you would type after `sftp`. The connection has to work without a password, because BrickSpot uses the `ssh` of macOS with your own settings. macOS may ask once whether BrickSpot may use the local network.
+- Everything goes there straight from memory. No picture is written to the disk of this Mac.
+- The folder is a ring: when it is full, the oldest files make room for new ones. A fifth of the space is for `reports`, the rest for `recordings`, so that long recordings never push out what you said.
+- If the NAS sleeps, the files wait in memory, and BrickSpot tries again. When you quit, it disappears at once, but only ends when everything is there, or after a minute.
+- The file is not part of the git repository.
+
+`swift run depottool ../../Config/storage.json` in `Packages/Depot` lists, fetches and removes files there.
+
 ## What to expect
 
 - **Manual:** only the building pages are analysed (10 to 201 in set 10367). Covers, advertising and explanations are just shown. Of the 1,170 pieces in the parts boxes, 1,081 (92 %) can be clicked in a drawing. The rest can be clicked in the box itself. A third of them are clear orange pieces, which are hard to tell from what shines through them.
@@ -110,18 +126,18 @@ An iPhone 14 offers a Mac 1920 × 1440 at most, at 30 or 60 frames per second. T
 | `Packages/ManualKit` | reads manuals and recognises pieces in drawings |
 | `Packages/PieceFinder` | finds pieces in camera pictures |
 | `Packages/BrickParts` | reads shapes from the parts library |
+| `Packages/Depot` | keeps what is collected on another computer |
 | `Library` | the parts library and the list of element numbers, as downloaded |
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
-| `Reports` | what was said about the lights, with pictures |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
-- The project is a git repository on this Mac only. The app, the manuals, the downloads in `Library`, `Reports` and the certificate are left out of it, see `.gitignore`.
+- The project is a git repository on this Mac only. The app, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
 - `Config/signing.keychain-db` holds a certificate that is only for BrickSpot on this Mac. Thanks to it, macOS keeps the permissions after a new build. Without the file the app still builds, but macOS asks again.
 - Raise `ManualIndex.currentVersion` whenever the recognition of drawings changes. Saved results are then made anew.
 - Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples.
-- `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports ../../Reports` compares the search with what was reported.
-- Debug builds can be operated and photographed by a script, see `App/Support/Tour.swift`. They only write reports if they are given a folder with `-reports`.
+- `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports` compares the search with what was reported.
+- Debug builds can be operated and photographed by a script, see `App/Support/Tour.swift`. Such runs collect nothing, unless they are given a storage of their own with `-storage`.
 - The hidden `.build` folders in `Packages` only speed up building and testing. They can be deleted.
 
 ### Samples

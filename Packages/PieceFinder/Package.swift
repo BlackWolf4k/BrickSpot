@@ -8,11 +8,11 @@ let package = Package(
         .library(name: "PieceFinder", targets: ["PieceFinder"]),
         .executable(name: "findtool", targets: ["findtool"]),
     ],
-    dependencies: [.package(path: "../BrickParts")],
+    dependencies: [.package(path: "../BrickParts"), .package(path: "../Depot")],
     targets: [
         // Pixel loops are unusably slow without optimisation, so debug builds optimise this target too.
         .target(name: "PieceFinder", dependencies: ["BrickParts"], swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
-        .executableTarget(name: "findtool", dependencies: ["PieceFinder", "BrickParts"]),
+        .executableTarget(name: "findtool", dependencies: ["PieceFinder", "BrickParts", "Depot"]),
         .testTarget(name: "PieceFinderTests", dependencies: ["PieceFinder", "BrickParts"]),
     ]
 )

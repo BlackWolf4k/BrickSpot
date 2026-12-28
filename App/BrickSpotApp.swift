@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BrickSpotApp: App {
+    @NSApplicationDelegateAdaptor private var goodbye: Goodbye
     @State private var model = AppModel()
 
     #if DEBUG
@@ -27,6 +28,7 @@ extension BrickSpotApp {
         MainView()
             .environment(model)
             .frame(minWidth: 760, minHeight: 380)
+            .onAppear { goodbye.onQuit = { model.spotter.stop() } }
     }
 }
 

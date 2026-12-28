@@ -13,5 +13,5 @@ enum Settings {
     }
 
     /// `-name value` from the command line.
-    static func argument(_ name: String) -> String? { UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[name].map { "\($0)" } }
+    nonisolated static func argument(_ name: String) -> String? { UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[name].map { "\($0)" } }
 }

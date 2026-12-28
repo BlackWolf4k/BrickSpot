@@ -499,6 +499,13 @@ final class Spotter {
         forgetTable()
     }
 
+    /// The app is about to end.
+    func stop() {
+        work?.cancel()
+        ahead?.cancel()
+        close()
+    }
+
     private func forgetTable() {
         seen = nil
         memory.forget()
@@ -610,7 +617,7 @@ final class Spotter {
         guard let wanted, let size = s.views.first?.size else { return }
         let at = place * size, camera = s.views.first?.look.scene.camera
         let report = Report(kind: kind, element: wanted.element.number, name: wanted.element.name, step: wanted.step, x: Int(at.x), y: Int(at.y), wasSure: wasSure,
-                            pictures: s.time.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)_\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)", timeZone: .current, calendar: Calendar(identifier: .gregorian))),
+                            pictures: Storage.name(at: s.time),
                             camera: camera.map { [$0.distance, $0.up.x, $0.up.y, $0.up.z] })
         let photos = Dictionary(s.views.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a }
         Task.detached(priority: .utility) { await ReportBook.shared.add(report, photos: photos) }

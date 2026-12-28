@@ -1,5 +1,6 @@
 import BrickParts
 import CoreVideo
+import Depot
 import Foundation
 import PieceFinder
 import simd
@@ -25,7 +26,7 @@ let usage = """
           where parts lie in a picture, as the app would light them up
       whatis <sample> <x,y>…
           which parts fit best at a place
-      reports <folder>
+      reports [<folder>]
           what the search says today about everything the user reported to the app
       judge <sample>…
           how well labelled pieces are found; `Samples/05_pieces.txt` says what lies where on 05
@@ -58,12 +59,31 @@ let usage = """
       scene <folder> <picture>…
           saves pictures as the search sees them, in even light
 
-    From this folder the library is ../../Library, and a sample is ../../Samples/05:room or ../../Samples/05:flash.
+    From this folder the library is ../../Library, and a sample is ../../Samples/05:room or ../../Samples/05:flash. What the app has collected is read
+    straight from where it keeps it: recordings/2026-12-28_z1:room.
     CAMERA="<millimetres> <up x> <up y>" says how the camera stands if that is known already.
     """
 
+/// Where the app keeps what it collects.
+let depot = Depot.Place(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["STORAGE"] ?? CommandLine.arguments.dropFirst().first.map { $0 + "/../Config/storage.json" } ?? "")).map(Depot.init)
+
+/// Reads a file; `reports/…` and `recordings/…` come from the storage, through memory only.
+func read(_ path: String) -> Data? {
+    let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+    guard parts.count == 2, !path.hasPrefix("/"), let shelf = Depot.Shelf(rawValue: parts[0]) else { return try? Data(contentsOf: URL(fileURLWithPath: path)) }
+    guard let depot else { print("no storage"); exit(1) }
+    nonisolated(unsafe) var data: Data?
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { data = try await depot.read(parts[1], on: shelf) } catch RemoteFolder.Problem.unreachable(let why) { print("storage: \(why)"); exit(1) } catch {}
+        done.signal()
+    }
+    done.wait()
+    return data
+}
+
 func load(_ start: String, _ endings: [String]) -> Photo {
-    for e in endings { if let p = Photo(contentsOf: URL(fileURLWithPath: start + e)) { return p } }
+    for e in endings { if let p = read(start + e).flatMap(Photo.init(file:)) { return p } }
     print("cannot read \(start)\(endings[0])")
     exit(1)
 }
@@ -164,20 +184,22 @@ case "times":
     _ = timed("glance") { Glance(frame) }
 case "reports":
     struct Report: Decodable { let kind: String, element: String, name: String, step: Int?, x: Float, y: Float, wasSure: Bool?, pictures: String?, camera: [Float]? }
-    let kit = Kit(library), folder = args[3], lines = ((try? String(contentsOfFile: folder + "/reports.jsonl", encoding: .utf8)) ?? "").split(separator: "\n")
+    let kit = Kit(library), folder = args.count > 3 ? args[3] : "reports", lines = String(decoding: read(folder + "/reports.jsonl") ?? Data(), as: UTF8.self).split(separator: "\n")
     var reports: [Report] = []
     for line in lines {
         guard let r = try? JSONDecoder().decode(Report.self, from: Data(line.utf8)) else { print("cannot read: \(line)"); continue }
         // Taken back right after it was made.
         if r.kind == "withdrawn" { if let i = reports.lastIndex(where: { $0.element == r.element && $0.kind != "taken" }) { reports.remove(at: i) } } else { reports.append(r) }
     }
-    var looks: [String: Look] = [:], cameras: [String: TableCamera] = [:], good = 0
+    var looks: [String: Look] = [:], cameras: [String: TableCamera] = [:], hasFlash: [String: Bool] = [:], good = 0
     for r in reports {
         guard let name = r.pictures, let c = r.camera, let id = kit.numbers.firstIndex(of: r.element) else { print("no pictures: \(r.kind) \(r.element) \(r.name)"); continue }
         var found: [Finder.Find] = []
-        for light in ["flash", "room"] where light == "room" || FileManager.default.fileExists(atPath: "\(folder)/\(name)_flash.jpg") {
+        for light in ["flash", "room"] {
             let key = "\(folder)/\(name):\(light)"
             if looks[key] == nil {
+                if light == "flash", hasFlash[name] == nil { hasFlash[name] = read("\(folder)/\(name)_flash.jpg") != nil }
+                if light == "flash", hasFlash[name] == false { continue }
                 let p = sample(key), then = TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(c[1], c[2], c[3])), distance: c[0])
                 // It has learned to measure better since.
                 let camera = cameras[name] ?? kit.finder.survey(p, isFlash: light == "flash", known: then) ?? then

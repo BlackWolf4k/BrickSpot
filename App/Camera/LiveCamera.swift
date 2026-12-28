@@ -16,6 +16,8 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
     private let lock = NSLock()
     private var newest: CVPixelBuffer?, newestTime = ContinuousClock.now
     private var waiting: [Int64: CheckedContinuation<Still?, Never>] = [:]
+    /// Films along, if somebody wants clips of what happens.
+    private var film: Film?, isFilming = false
     #if DEBUG
     private(set) var frameCount = 0
     #endif
@@ -79,7 +81,13 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
         return all.last { size($0).0 <= Capture.width && size($0).1 <= Capture.height } ?? all.first
     }
 
-    func stop() { queue.async { [self] in session.stopRunning() } }
+    func stop() { queue.async { [self] in session.stopRunning(); film?.end(); film = nil } }
+
+    /// Whether to keep the last seconds in memory.
+    func film(_ isOn: Bool) { queue.async { [self] in isFilming = isOn; if !isOn { film?.end(); film = nil } } }
+
+    /// The last seconds as a video file; nil unless `film` was called before.
+    func clip(seconds: Double) async -> Data? { await withCheckedContinuation { done in queue.async { [self] in done.resume(returning: film?.clip(seconds: seconds)) } } }
 
     func still(flash: Bool) async -> Photo? { await photo(flash: flash).flatMap { Photo(file: $0.file) } }
 
@@ -102,6 +110,11 @@ nonisolated extension LiveCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let picture = sampleBuffer.imageBuffer else { return }
         lock.withLock { newest = picture; newestTime = .now }
+        if isFilming {
+            let rate = 1 / max(1 / 240, device.activeVideoMinFrameDuration.seconds)
+            if film == nil { film = Film(width: CVPixelBufferGetWidth(picture), height: CVPixelBufferGetHeight(picture), rate: rate) }
+            film?.add(sampleBuffer)
+        }
         #if DEBUG
         lock.withLock { frameCount += 1 }
         #endif

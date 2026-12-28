@@ -1,3 +1,4 @@
+import Depot
 import Foundation
 import ImageIO
 import PieceFinder
@@ -25,54 +26,38 @@ nonisolated struct Report: Codable, Sendable {
     let camera: [Float]?
 }
 
-/// Keeps the reports in the project, so that the search can be tried on them later: a line for each in `Reports/reports.jsonl`, next to the
-/// pictures. Nothing leaves the Mac.
+/// Keeps the reports together with the pictures of that moment, so that the search can be tried on them later: a line for each in `reports.jsonl`.
+/// They only go to the user's own computers; see `Storage`.
 actor ReportBook {
     static let shared = ReportBook()
 
-    /// Pictures of picked-up pieces are only kept up to this many, because there are over a thousand pieces to pick up.
-    private static let pictureLimit = 200
-
-    private let folder: URL?
-
-    private init() {
-        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        // Next to the part library, because that is where the project is. What a script makes up does not belong there: it names another folder,
-        // or nothing is kept.
-        folder = if let name = arguments["reports"] { URL(fileURLWithPath: "\(name)") } else if arguments["tour"] != nil { nil }
-        else { zip(ProjectFolder.places("Reports"), ProjectFolder.places("Library")).first { FileManager.default.fileExists(atPath: $0.1.path) }?.0 }
-    }
+    /// Pictures that are there or on their way.
+    private var sent: Set<String> = []
 
     /// `photos` are the pictures the search used, by the ending of their names.
-    func add(_ report: Report, photos: [String: Photo] = [:]) {
-        guard let folder else { return }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var report = report
+    func add(_ report: Report, photos: [String: Photo] = [:]) async {
+        guard let depot = Storage.depot else { return }
         if let name = report.pictures {
             for (ending, photo) in photos {
-                let file = folder.appending(path: "\(name)_\(ending).jpg")
-                if !FileManager.default.fileExists(atPath: file.path), report.kind != .taken || pictureCount(in: folder) < Self.pictureLimit { Self.save(photo, to: file) }
+                let file = "\(name)_\(ending).jpg"
+                if sent.insert(file).inserted, let data = photo.jpeg { await depot.keep(data, as: file, on: .reports) }
             }
-            if !FileManager.default.fileExists(atPath: folder.appending(path: "\(name)_live.jpg").path) { report.pictures = nil }
         }
         let coder = JSONEncoder()
         coder.dateEncodingStrategy = .iso8601
         coder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard var line = try? coder.encode(report) else { return }
         line.append(0x0A)
-        let list = folder.appending(path: "reports.jsonl")
-        if let file = try? FileHandle(forWritingTo: list) {
-            defer { try? file.close() }
-            _ = try? file.seekToEnd()
-            try? file.write(contentsOf: line)
-        } else { try? line.write(to: list) }
+        await depot.keep(line, as: "reports.jsonl", on: .reports, isMore: true)
     }
+}
 
-    private func pictureCount(in folder: URL) -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).count { $0.hasSuffix("_live.jpg") } }
-
-    private static func save(_ photo: Photo, to file: URL) {
-        guard let image = photo.image(), let out = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+extension Photo {
+    /// As a file, in memory.
+    nonisolated var jpeg: Data? {
+        let data = NSMutableData()
+        guard let image = image(), let out = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
-        CGImageDestinationFinalize(out)
+        return CGImageDestinationFinalize(out) ? data as Data : nil
     }
 }

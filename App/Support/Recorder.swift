@@ -3,10 +3,11 @@ import AVFoundation
 import CoreImage
 import SwiftUI
 
-/// Shows a camera's live picture and saves samples from it, which the search is tested with while no camera is connected.
+/// Shows a camera's live picture and records from it, to test the search with while no camera is connected. Pictures and clips go straight to the
+/// `Storage`; only words are written here.
 ///
-/// `BrickSpot -record <folder> [-camera <part of its name>]` then does what is written to `<folder>/do.txt`, one command per line:
-/// `frame <name>`, `photo <name>`, `flash <name>`, `rest`, `wake`, `quit`.
+/// `BrickSpot -record <folder> [-camera <part of its name>]` does what is written to `<folder>/do.txt`, one command per line:
+/// `frame <name>`, `photo <name>`, `flash <name>`, `film <name> <seconds>`, `rest`, `wake`, `quit`.
 @Observable
 final class Recorder {
     static var isWanted: Bool { Settings.argument("record") != nil }
@@ -37,11 +38,15 @@ final class Recorder {
                 switch words.first {
                 case "frame":
                     guard let f = camera.frame else { say("no picture yet"); continue }
-                    try? context.writePNGRepresentation(of: CIImage(cvPixelBuffer: f), to: folder.appending(path: "\(name).png"), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+                    await keep(context.pngRepresentation(of: CIImage(cvPixelBuffer: f), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!), "\(name).png")
                 case "photo", "flash":
-                    let photo = await camera.photo(flash: words[0] == "flash")
-                    try? photo?.file.write(to: folder.appending(path: "\(name).jpg"))
-                    if photo == nil { say("photo failed") }
+                    await keep(await camera.photo(flash: words[0] == "flash")?.file, "\(name).jpg")
+                case "film":
+                    let seconds = words.count > 2 ? Double(words[2]) ?? 5 : 5
+                    camera.film(true)
+                    try? await Task.sleep(for: .seconds(seconds + 2.5))
+                    await keep(await camera.clip(seconds: seconds), "\(name).mp4")
+                    camera.film(false)
                 case "rest": camera.stop()
                 case "wake":
                     await camera.start()
@@ -55,6 +60,13 @@ final class Recorder {
                 say("did \(line)")
             }
         }
+    }
+
+    private func keep(_ data: Data?, _ name: String) async {
+        guard let data else { return say("\(name) failed") }
+        guard let depot = Storage.depot else { return say("nowhere to keep \(name)") }
+        await depot.keep(data, as: "\(Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash)))_\(name)", on: .recordings)
+        say("\(name): \(data.count) bytes")
     }
 
     private func say(_ s: String) {
