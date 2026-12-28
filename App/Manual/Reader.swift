@@ -99,6 +99,12 @@ final class Reader {
         Settings.set(Dictionary(uniqueKeysWithValues: choices.map { ("\($0.key)", $0.value) }), for: choicesKey)
     }
 
+    /// Whatever a piece may be, best first; only one part if that is settled.
+    func targets(for hit: PiecePointer.Hit) -> [PieceTarget] {
+        guard let index = pointer?.index else { return [] }
+        return (element(of: hit).map { [$0] } ?? hit.candidates.map { index.elements[$0] }).map { target($0, from: hit) }
+    }
+
     func target(_ element: ManualIndex.Element, from hit: PiecePointer.Hit) -> PieceTarget {
         let needed = hit.step.flatMap { step in
             pointer?.index.pages.values.lazy.flatMap(\.spots).filter { $0.step == step && $0.element == element.id }.map(\.quantity).reduce(0, +)

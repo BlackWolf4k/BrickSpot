@@ -26,7 +26,7 @@ let usage = """
           where parts lie in a picture, as the app would light them up
       whatis <sample> <x,y>…
           which parts fit best at a place
-      reports [<folder>]
+      reports [<folder> <table>…] [-room] [-v]
           what the search says today about everything the user reported to the app
       judge <sample>…
           how well labelled pieces are found; `Samples/05_pieces.txt` says what lies where on 05
@@ -115,11 +115,10 @@ func buffer(_ p: Photo) -> CVPixelBuffer {
     return made!
 }
 
-/// A recorded sample: "<folder>/<name>:flash" is its photo with flash as the live camera would have seen it, "<folder>/<name>:room" its live picture.
 /// Whether somebody who points at `p` means this light: inside its outline, or hardly next to it.
-func isAt(_ p: SIMD2<Float>, _ f: Finder.Find) -> Bool {
-    var isInside = false, near = Float.infinity, b = f.outline.last ?? f.middle
-    for a in f.outline {
+func isAt(_ p: SIMD2<Float>, _ outline: [SIMD2<Float>], _ middle: SIMD2<Float>) -> Bool {
+    var isInside = false, near = Float.infinity, b = outline.last ?? middle
+    for a in outline {
         let e = b - a, t = max(0, min(1, simd_dot(p - a, e) / max(1e-6, simd_length_squared(e))))
         near = min(near, simd_distance(p, a + e * t))
         if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isInside.toggle() }
@@ -127,6 +126,8 @@ func isAt(_ p: SIMD2<Float>, _ f: Finder.Find) -> Bool {
     }
     return isInside || near < 6
 }
+
+/// A recorded sample: "<folder>/<name>:flash" is its photo with flash as the live camera would have seen it, "<folder>/<name>:room" its live picture.
 func sample(_ name: String) -> Photo {
     let parts = name.split(separator: ":").map(String.init), frame = live(parts[0])
     guard parts.count > 1, parts[1] == "flash" else { return frame }
@@ -194,8 +195,9 @@ case "times":
     for n in args[4...] { if let k = kit.numbers.firstIndex(of: n) { _ = timed("find \(n)") { finder.find(k, in: look) }; _ = timed("again") { finder.find(k, in: look) } } }
     _ = timed("glance") { Glance(frame) }
 case "reports":
-    struct Report: Decodable { let kind: String, element: String, name: String, step: Int?, x: Float, y: Float, wasSure: Bool?, pictures: String?, camera: [Float]? }
+    struct Report: Decodable { let kind: String, element: String, name: String, step: Int?, x: Float, y: Float, wasSure: Bool?; var pictures: String?; let camera: [Float]? }
     let kit = Kit(library), folder = args.count > 3 ? args[3] : "reports", lines = String(decoding: read(folder + "/reports.jsonl") ?? Data(), as: UTF8.self).split(separator: "\n")
+    let wanted = args.dropFirst(4).filter { !$0.hasPrefix("-") }.map { $0.split(separator: "=").map(String.init) }, isLoud = args.contains("-v")
     var reports: [Report] = []
     for line in lines {
         guard let r = try? JSONDecoder().decode(Report.self, from: Data(line.utf8)) else { print("cannot read: \(line)"); continue }
@@ -204,35 +206,56 @@ case "reports":
         // Taken back right after it was made.
         if r.kind == "withdrawn" { if let i = reports.lastIndex(where: { $0.element == r.element && $0.kind != "taken" }) { reports.remove(at: i) } } else { reports.append(r) }
     }
-    var looks: [String: Look] = [:], cameras: [String: TableCamera] = [:], hasFlash: [String: Bool] = [:], good = 0
+    if !wanted.isEmpty {
+        reports = reports.compactMap { r in
+            guard let table = wanted.first(where: { $0.contains(r.pictures ?? "") }) else { return nil }
+            var r = r
+            r.pictures = table[0]
+            return r
+        }
+    }
+    struct Table { let look: Look, size: SIMD2<Float> }
+    func table(_ name: String, _ c: [Float]) -> Table {
+        let file = "\(folder)/\(name)", hasFlash = !args.contains("-room") && read(file + "_flash.jpg") != nil, best = file + (hasFlash ? ":flash" : ":room"), p = sample(best), size = SIMD2(Float(p.width), Float(p.height))
+        let then = TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: size / 2, up: simd_normalize(SIMD3(c[1], c[2], c[3])), distance: c[0])
+        // It has learned to measure better since.
+        let camera = kit.finder.survey(p, isFlash: hasFlash, known: then) ?? then
+        print(String(format: "%@ camera %.1f mm (%.4f %.4f), at the time %.1f mm (%.4f %.4f)", name, camera.distance, camera.up.x, camera.up.y, then.distance, then.up.x, then.up.y))
+        return Table(look: look(best, camera, kit.finder), size: size)
+    }
+    func isOn(_ r: Report, _ l: Place, _ t: Table) -> Bool { isAt(SIMD2(r.x, r.y), l.outline.map { $0 * t.size }, l.middle * t.size) }
+    var tables: [String: Table] = [:], found: [String: [Place]] = [:], lit: [String: [Place]] = [:], good = 0
     for r in reports {
         guard let name = r.pictures, let c = r.camera, let id = kit.numbers.firstIndex(of: r.element) else { print("no pictures: \(r.kind) \(r.element) \(r.name)"); continue }
-        var found: [Finder.Find] = []
-        for light in ["flash", "room"] {
-            let key = "\(folder)/\(name):\(light)"
-            if looks[key] == nil {
-                if light == "flash", hasFlash[name] == nil { hasFlash[name] = read("\(folder)/\(name)_flash.jpg") != nil }
-                if light == "flash", hasFlash[name] == false { continue }
-                let p = sample(key), then = TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(c[1], c[2], c[3])), distance: c[0])
-                // It has learned to measure better since.
-                let camera = cameras[name] ?? kit.finder.survey(p, isFlash: light == "flash", known: then) ?? then
-                if cameras[name] == nil { print(String(format: "%@ camera %.1f mm (%.4f %.4f), at the time %.1f mm (%.4f %.4f)", name, camera.distance, camera.up.x, camera.up.y, then.distance, then.up.x, then.up.y)) }
-                cameras[name] = camera
-                looks[key] = look(key, camera, kit.finder)
-            }
-            // As in the app: the flash judges both pictures together, and only what is worth it is shown.
-            let all = kit.finder.find(id, in: looks[key]!), shown = all.map { Place($0, in: SIMD2(1, 1)) }.worthShowing
-            found = all.filter { f in shown.contains { $0.middle == f.middle } }
-            if light == "flash" { break }
+        let t = tables[name] ?? table(name, c), key = "\(name) \(r.element)"
+        tables[name] = t
+        // As in the app: the best picture decides, and only what is worth it is shown.
+        if lit[key] == nil {
+            found[key] = kit.finder.find(id, in: t.look).map { Place($0, in: t.size) }
+            lit[key] = found[key]!.worthShowing
         }
-        let there = found.filter { isAt(SIMD2(r.x, r.y), $0) }, says = there.contains { $0.certainty == .sure } ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
+        let there = lit[key]!.filter { isOn(r, $0, t) }, says = there.contains(where: \.isSure) ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
         good += isRight ? 1 : 0
         print(isRight ? "ok   " : "WRONG", "\(r.kind): \(r.name) \(r.element) at \(Int(r.x)),\(Int(r.y)) in \(name), now \(says)")
+        if isLoud { for f in found[key]!.filter({ isOn(r, $0, t) }).prefix(2) { print(String(format: "        match %.3f chance %.2f", f.match, f.chance), "rivals", f.rivals.map { kit.numbers[$0] }) } }
     }
     print("\(good) of \(reports.count) as the user says")
+    for (name, t) in tables.sorted(by: { $0.key < $1.key }) {
+        // The same piece may have been pointed out more than once.
+        var pieces: [Report] = [], count = (solid: 0, dashed: 0, dark: 0, wrong: 0)
+        for r in reports where r.pictures == name && r.kind != "wrong" && !pieces.contains(where: { $0.element == r.element && simd_distance(SIMD2($0.x, $0.y), SIMD2(r.x, r.y)) < 25 }) {
+            pieces.append(r)
+            let on = lit["\(name) \(r.element)"]?.filter { isOn(r, $0, t) } ?? []
+            if on.contains(where: \.isSure) { count.solid += 1 } else if on.isEmpty { count.dark += 1 } else { count.dashed += 1 }
+        }
+        for (key, lights) in lit where key.hasPrefix(name) {
+            count.wrong += lights.count { l in let on = pieces.filter { isOn($0, l, t) }; return !on.isEmpty && !on.contains { key.hasSuffix($0.element) } }
+        }
+        print("\(name) of \(pieces.count) pieces: solid \(count.solid), dashed \(count.dashed), dark \(count.dark); lights on something else: \(count.wrong)")
+    }
 case "judge":
     // Every kind of part on the table is searched as the app does it, and some that are not there.
-    struct Tally { var parts = 0, first = 0, sure = (right: 0, wrong: 0), maybe = (right: 0, wrong: 0), dark = 0, absent = (count: 0, sure: 0, maybe: 0) }
+    struct Tally { var parts = 0, first = 0, dark = 0, lit = (sure: 0, maybe: 0, not: 0), sure = (right: 0, wrong: 0), maybe = (right: 0, wrong: 0), absent = (count: 0, sure: 0, maybe: 0) }
     let kit = Kit(library), finder = kit.finder, isLoud = args.contains("-v"), lights = args.contains("-room") ? ["room"] : ["room", "flash"]
     for name in args[3...] where !name.hasPrefix("-") {
         let folder = URL(fileURLWithPath: name.hasPrefix("/") || name.contains("..") ? name : "../../Samples/" + name)
@@ -243,45 +266,45 @@ case "judge":
         let start = Date()
         guard !places.isEmpty, let camera = finder.survey(sample(folder.path + ":flash"), isFlash: true) else { print("\(name): no labels, or no studs"); continue }
         let looks = ["room": look(folder.path + ":room", camera, finder), "flash": look(folder.path + ":flash", camera, finder)], unclear = places.filter { $0.elements.contains("?") }
+        let frame = sample(folder.path + ":room"), size = SIMD2(Float(frame.width), Float(frame.height))
         let there = Set(places.flatMap(\.elements)), known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
         let absent = known.filter { !there.contains(kit.numbers[$0]) }, wanted = known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
-        var tallies: [String: Tally] = [:], both = Tally(), flashes = 0
+        var tallies: [String: Tally] = [:], flashes = 0
         for id in wanted {
             let n = kit.numbers[id], here = places.filter { $0.elements.contains(n) && !$0.elements.contains("?") }
-            var found: [String: [Finder.Find]] = [:]
-            for light in lights {
-                let f = finder.find(id, in: looks[light]!).filter { f in !unclear.contains { simd_distance($0.at, f.middle) < 45 } }
-                found[light] = f
-            }
             // Cables are so long that any point on them will do.
-            func isRight(_ f: Finder.Find) -> Bool { here.contains { h in isAt(h.at, f) || finder.parts[id].isFlexible && f.outline.contains { simd_distance($0, h.at) < 40 } } }
-            func count(_ f: [Finder.Find], _ t: inout Tally, _ light: String) {
-                if here.isEmpty { t.absent.count += 1; t.absent.sure += f.contains { $0.certainty == .sure } ? 1 : 0; t.absent.maybe += f.contains { $0.certainty == .maybe } ? 1 : 0 } else {
+            func isOn(_ p: SIMD2<Float>, _ l: Place) -> Bool { isAt(p, l.outline.map { $0 * size }, l.middle * size) || finder.parts[id].isFlexible && l.outline.contains { simd_distance($0 * size, p) < 40 } }
+            func isRight(_ l: Place) -> Bool { here.contains { isOn($0.at, l) } }
+            func count(_ f: [Place], _ light: String) {
+                var t = tallies[light, default: Tally()]
+                if here.isEmpty { t.absent.count += 1; t.absent.sure += f.contains(where: \.isSure) ? 1 : 0; t.absent.maybe += f.contains { !$0.isSure } ? 1 : 0 } else {
                     t.parts += 1
                     if f.isEmpty { t.dark += 1 } else if isRight(f[0]) { t.first += 1 }
                 }
+                for h in here { if f.contains(where: { $0.isSure && isOn(h.at, $0) }) { t.lit.sure += 1 } else if f.contains(where: { isOn(h.at, $0) }) { t.lit.maybe += 1 } else { t.lit.not += 1 } }
                 for x in f {
                     let ok = isRight(x)
-                    if x.certainty == .sure { if ok { t.sure.right += 1 } else { t.sure.wrong += 1 } } else { if ok { t.maybe.right += 1 } else { t.maybe.wrong += 1 } }
-                    if isLoud, !ok, x.certainty == .sure || !here.isEmpty {
-                        let near = places.min { simd_distance($0.at, x.middle) < simd_distance($1.at, x.middle) }!
-                        print(String(format: "    %@ %@ %@ %@ at %.0f,%.0f chance %.2f, %.0f px from %@", light, x.certainty == .sure ? "SURE " : "maybe", n, library.element(n).map { library.title(of: $0.file) } ?? "?", x.middle.x, x.middle.y, x.chance, simd_distance(near.at, x.middle), near.elements.sorted().prefix(2).joined(separator: "/")))
+                    if x.isSure { if ok { t.sure.right += 1 } else { t.sure.wrong += 1 } } else { if ok { t.maybe.right += 1 } else { t.maybe.wrong += 1 } }
+                    if isLoud, !ok, x.isSure || !here.isEmpty {
+                        let m = x.middle * size, near = places.min { simd_distance($0.at, m) < simd_distance($1.at, m) }!
+                        print(String(format: "    %@ %@ %@ %@ at %.0f,%.0f chance %.2f, %.0f px from %@", light, x.isSure ? "SURE " : "maybe", n, library.element(n).map { library.title(of: $0.file) } ?? "?", m.x, m.y, x.chance, simd_distance(near.at, m), near.elements.sorted().joined(separator: ",")))
                     }
                 }
                 if isLoud, !here.isEmpty, !f.contains(where: isRight) { print("    \(light) nothing right for \(n) \(library.element(n).map { library.title(of: $0.file) } ?? "?") at \(here.map { "\(Int($0.at.x)),\(Int($0.at.y))" }.joined(separator: " "))") }
+                tallies[light] = t
             }
-            for light in lights { count(found[light]!, &tallies[light, default: Tally()], light) }
-            // As in the app: the flash helps out if room light shows nothing for sure.
-            var app = found["room"]!
-            if !app.contains(where: { $0.certainty == .sure }) { flashes += here.isEmpty ? 0 : 1; app = found["flash"] ?? app }
-            // And only what is worth it is shown.
-            let shown = app.map { Place($0, in: SIMD2(1, 1)) }.worthShowing
-            app.removeAll { f in !shown.contains { $0.middle == f.middle } }
-            count(app, &both, "app")
+            for light in lights {
+                let found = finder.find(id, in: looks[light]!).filter { f in !unclear.contains { simd_distance($0.at, f.middle) < 45 } }.map { Place($0, in: size) }
+                count(found, light)
+                if light == "room", !here.isEmpty, !found.contains(where: \.isSure) { flashes += 1 }
+                // As in the app: the best picture decides, and only what is worth it is shown.
+                if light == lights.last { count(found.worthShowing, "app") }
+            }
         }
-        for (light, t) in lights.map({ ($0, tallies[$0]!) }) + [("app", both)] {
-            print(String(format: "%@ %@ first light right %d of %d (%d dark) | sure %d right %d wrong | maybe %d right %d wrong | absent parts: %d, sure of %d, doubtful %d", name, light.padding(toLength: 5, withPad: " ", startingAt: 0), t.first, t.parts, t.dark,
-                t.sure.right, t.sure.wrong, t.maybe.right, t.maybe.wrong, t.absent.count, t.absent.sure, t.absent.maybe))
+        for light in lights + ["app"] {
+            let t = tallies[light]!
+            print(String(format: "%@ %@ first light right %d of %d (%d dark) | pieces lit: solid %d dashed %d dark %d | sure %d right %d wrong | maybe %d right %d wrong | absent parts: %d, sure of %d, doubtful %d", name, light.padding(toLength: 5, withPad: " ", startingAt: 0),
+                t.first, t.parts, t.dark, t.lit.sure, t.lit.maybe, t.lit.not, t.sure.right, t.sure.wrong, t.maybe.right, t.maybe.wrong, t.absent.count, t.absent.sure, t.absent.maybe))
         }
         print(String(format: "%@ camera %.1f mm (%.4f %.4f), %d parts needed the flash, %.0f s", name, camera.distance, camera.up.x, camera.up.y, flashes, Date().timeIntervalSince(start)))
     }

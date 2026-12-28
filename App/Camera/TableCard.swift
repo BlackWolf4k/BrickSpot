@@ -1,16 +1,19 @@
 import ManualKit
 import SwiftUI
 
-/// What there is to say about the table: how the search for the picked piece is going, or how much of the open page is found already.
+/// What there is to say about the table: how the search for the piece that is lit up is going, or how much of the open page is found already.
 struct TableCard: View {
-    let target: PieceTarget?
+    /// The piece, or all that it may be if the manual does not tell for sure.
+    let targets: [PieceTarget]
+    /// It was clicked, and stays. Otherwise the pointer just rests on it.
+    let isPicked: Bool
     let isBeside: Bool
     let size: CGSize
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Group {
-            if let target { piece(target) } else { PageStatus(spotter: model.spotter, isReady: model.reader?.pointer != nil) }
+            if targets.count > 1 { several } else if let target = targets.first { piece(target) } else { PageStatus(spotter: model.spotter, isReady: model.reader?.pointer != nil) }
         }
         .padding(.top, isBeside ? 2 : 12)
         .padding(.leading, isBeside ? 18 : 4)
@@ -19,13 +22,13 @@ struct TableCard: View {
 
     @ViewBuilder private func piece(_ target: PieceTarget) -> some View {
         // How to report mistakes has to wait until there is room for it.
-        let status = SearchStatus(spotter: model.spotter, needed: target.quantityInStep ?? 1, hasHint: isBeside || size.width > 440 || size.height > 150), rivals = rivals
+        let status = SearchStatus(spotter: model.spotter, needed: target.quantityInStep ?? 1, isPicked: isPicked, hasHint: isBeside || size.width > 440 || size.height > 150), rivals = rivals
         if isBeside {
             VStack(alignment: .leading, spacing: 14) {
                 HighlightedPart(element: target.element, outline: target.outline, room: CGSize(width: 150, height: min(130, size.height * 0.28)), margin: 22)
                 title(target)
                 status
-                if !rivals.isEmpty { Rivals(elements: rivals) }
+                if !rivals.isEmpty { Choice(title: "Looks just like:", elements: rivals) }
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
@@ -36,8 +39,22 @@ struct TableCard: View {
                     status
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !rivals.isEmpty { Rivals(elements: rivals) }
+                if !rivals.isEmpty { Choice(title: "Looks just like:", elements: rivals) }
             }
+        }
+    }
+
+    /// Nobody knows yet which part the piece is.
+    private var several: some View {
+        let layout = isBeside ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        return layout {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("One of \(targets.count) pieces").font(size.height > 180 ? .title2.weight(.semibold) : .headline)
+                Text("Click it to say which one it is.").foregroundStyle(.secondary)
+                SearchStatus(spotter: model.spotter, needed: 1, isPicked: true, hasHint: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Choice(title: "It may be:", elements: targets.prefix(4).map(\.element))
         }
     }
 
@@ -57,7 +74,7 @@ struct TableCard: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             // Parts boxes and the parts list leave no doubt.
-            if target.hit.identity != nil { Button("Not this piece?") { model.correctTarget() }.buttonStyle(.link) }
+            if isPicked, target.hit.identity != nil { Button("Not this piece?") { model.correctTarget() }.buttonStyle(.link) }
         }
         .lineLimit(1)
     }
@@ -70,13 +87,14 @@ struct TableCard: View {
     }
 }
 
-/// Parts that look just like the picked one from the side that shows.
-private struct Rivals: View {
+/// A few parts to compare.
+private struct Choice: View {
+    let title: String
     let elements: [ManualIndex.Element]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Looks just like:").font(.callout).foregroundStyle(.secondary)
+            Text(title).font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 8) { ForEach(elements) { e in PartImage(element: e).frame(width: 46, height: 36).padding(7).background(Theme.paper, in: .rect(cornerRadius: 11)).help(e.name) } }
         }
         .fixedSize()
@@ -110,10 +128,12 @@ private struct StatusLine: View {
     }
 }
 
-/// Says in a sentence or two what the camera sees of the picked piece.
+/// Says in a sentence or two what the camera sees of the piece.
 private struct SearchStatus: View {
     let spotter: Spotter
     let needed: Int
+    /// Whether it stays lit when the pointer goes elsewhere, for example here.
+    let isPicked: Bool
     let hasHint: Bool
 
     var body: some View {
@@ -146,13 +166,19 @@ private struct SearchStatus: View {
         return take + (more == 0 ? "" : more == 1 ? "The dashed one looks very similar." : "The dashed ones look very similar.")
     }
 
+    /// What a click or two would do.
+    private func hint(isLit: Bool) -> String {
+        if !isPicked { return !isLit && spotter.canLookCloser ? "Click the piece, and the flash takes a closer look." : "Click the piece to keep it lit." }
+        return isLit ? "Double-click a light if it is right, right-click it if it is wrong. Double-click any brick that was missed." : "Can you see it? Double-click it, and BrickSpot notes what it missed."
+    }
+
     @ViewBuilder private func result(_ lit: [Spotter.Light]) -> some View {
         let sure = lit.count(where: \.isSure), left = needed - spotter.takenCount
         if !spotter.isKnown {
             StatusLine(.plain("cube.transparent"), "The part library doesn't have this shape, so it can't be lit up. Compare with the picture.")
         } else if left <= 0 {
             StatusLine(.good("checkmark.circle.fill"), needed == 1 ? "Got it!" : "Got all \(needed)!")
-            Button("Wrong piece?") { spotter.rejectTaken() }.buttonStyle(.link).help("Notes that the light was wrong, and looks again")
+            if isPicked { Button("Wrong piece?") { spotter.rejectTaken() }.buttonStyle(.link).help("Notes that the light was wrong, and looks again") }
         } else if sure > 0 {
             StatusLine(.good("scope"), sure == 1 ? "Here it is!" : sure == 2 ? "Here are two!" : "\(sure) of them are lit up!")
             let more = lit.count - sure, note = Self.note(sure: sure, more: more, left: left)
@@ -162,8 +188,8 @@ private struct SearchStatus: View {
         } else {
             StatusLine(.plain("eye"), "Not in sight. It may be hidden under other pieces. Spread them a little, and the search starts again.")
         }
-        if spotter.isKnown, spotter.isCalibrating, left > 0, hasHint {
-            Text(lit.isEmpty ? "Can you see it? Double-click it, and BrickSpot notes what it missed." : "Double-click a light if it is right, right-click it if it is wrong. Double-click any brick that was missed.")
+        if spotter.isKnown, spotter.isCalibrating || !isPicked, left > 0, hasHint {
+            Text(hint(isLit: !lit.isEmpty))
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.45))
                 .fixedSize(horizontal: false, vertical: true)
@@ -171,7 +197,7 @@ private struct SearchStatus: View {
     }
 }
 
-/// While no piece is picked: how much of the open page is found already.
+/// While no piece is lit up: how much of the open page is found already.
 private struct PageStatus: View {
     let spotter: Spotter
     /// Whether the pieces of the manual are known.
@@ -183,7 +209,7 @@ private struct PageStatus: View {
             if !isReady {
                 Text("The pieces light up here as soon as the manual is read.").font(.headline)
             } else {
-                Text("Click a piece in the manual, and it lights up here.").font(.headline)
+                Text("Point at a piece in the manual, and it lights up here.").font(.headline)
                 if spotter.camera.state == .live {
                     if [.done, .looking, .flashing].contains(spotter.phase) {
                         if progress.total > 0 {

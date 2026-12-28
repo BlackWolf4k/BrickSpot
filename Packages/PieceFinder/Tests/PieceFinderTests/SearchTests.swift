@@ -57,10 +57,7 @@ import simd
         #expect(Self.finder.find(10, in: Self.look, near: cells.map { _ in false }).isEmpty)
     }
 
-    @Test func oneOfTwoCanBeEnough() {
-        #expect(Self.finder.find(10, in: Self.look).count { $0.certainty == .sure } == 2)
-        #expect(Self.finder.find(10, in: Self.look, enough: 1).count { $0.certainty == .sure } == 1)
-    }
+    @Test func allOfThemAreFound() { #expect(Self.finder.find(10, in: Self.look).count { $0.certainty == .sure } == 2) }
 
     @Test func outlineGoesAroundThePiece() throws {
         let f = try #require(Self.finder.find(11, in: Self.look).first), line = f.outline

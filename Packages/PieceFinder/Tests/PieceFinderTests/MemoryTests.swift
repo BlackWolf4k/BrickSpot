@@ -42,7 +42,8 @@ import simd
         #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil)
         try learn(&memory, [place(a)], of: 1)
         #expect(memory.errand(for: 1, isFlash: false) == nil)
-        // The flash has not been there yet, and neither has a search for the other part.
+        // A photo with flash has not been searched yet, and neither has anybody looked for the other part.
+        memory.flash()
         #expect(memory.errand(for: 1, isFlash: true) != nil && memory.errand(for: 2, isFlash: false) != nil)
         // A piece has come to the table; only the place where it lies is new.
         memory.begin(table([a, b, c]))
@@ -50,9 +51,6 @@ import simd
         #expect(cells.share(within: place(c).outline) == 1 && cells.share(within: place(a).outline) == 0 && cells.count(where: { $0 }) < 40)
         try learn(&memory, [place(c)], of: 1)
         #expect(Set(memory.places(of: 1, now: table([a, b, c])).map(\.middle)) == Set([place(a), place(c)].map(\.middle)))
-        // A search that had found enough may have missed something.
-        memory.learn([place(a)], from: try #require(memory.errand(for: 5, isFlash: false)), isComplete: false)
-        #expect(try #require(memory.errand(for: 5, isFlash: false)).cells == nil)
         // Nothing has changed since then.
         memory.begin(table([a, b, c]))
         #expect(memory.errand(for: 1, isFlash: false) == nil)
@@ -61,36 +59,94 @@ import simd
         #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil)
     }
 
+    /// A search may come to its end when nobody waits for it any more.
+    @Test func lateFindsCountAsLongAsTheTableIsTheSame() throws {
+        var memory = TableMemory()
+        memory.begin(table([a, b]))
+        let first = try #require(memory.errand(for: 1, isFlash: false))
+        #expect(memory.isCurrent(first))
+        memory.begin(table([a]))
+        let second = try #require(memory.errand(for: 1, isFlash: false))
+        #expect(!memory.isCurrent(first) && memory.isCurrent(second))
+        memory.forget()
+        #expect(!memory.isCurrent(second))
+    }
+
     @Test func theFlashSettlesDoubts() throws {
         var memory = TableMemory()
         let now = table([a, b, c])
         memory.begin(now)
+        memory.flash()
         try learn(&memory, [place(a), place(b, isSure: false)], of: 1)
         #expect(memory.places(of: 1, now: now) == [place(a), place(b, isSure: false)])
         // One doubt less, and another one; what was sure is doubtful if the flash does not show it at all.
         try learn(&memory, [place(b), place(c, isSure: false)], of: 1, isFlash: true)
         #expect(memory.places(of: 1, now: now) == [place(b), place(c, isSure: false), place(a).doubted])
-        // After the flash, room light only counts where it is sure, and only for sure where the flash saw something.
+        // A search in room light that takes longer than that only counts where it is sure, and only for sure where the flash saw something.
+        let (second, third) = (try #require(memory.errand(for: 2, isFlash: false)), try #require(memory.errand(for: 3, isFlash: false)))
         try learn(&memory, [place(a, isSure: false), place(b, isSure: false)], of: 2, isFlash: true)
-        try learn(&memory, [place(b), place(c, isSure: false)], of: 2)
+        memory.learn([place(b), place(c, isSure: false)], from: second)
         #expect(memory.places(of: 2, now: now) == [place(b), place(a, isSure: false)])
         try learn(&memory, [place(a, isSure: false)], of: 3, isFlash: true)
-        try learn(&memory, [place(b)], of: 3)
+        memory.learn([place(b)], from: third)
         #expect(memory.places(of: 3, now: now) == [place(a, isSure: false), place(b).doubted])
-        // A search that ended early has not seen everything.
-        try learn(&memory, [place(a), place(b)], of: 4)
-        memory.learn([place(c)], from: try #require(memory.errand(for: 4, isFlash: true)), isComplete: false)
-        #expect(memory.places(of: 4, now: now) == [place(c), place(a), place(b)])
+    }
+
+    @Test func theFlashSavesTheSearchInRoomLight() throws {
+        var memory = TableMemory()
+        memory.begin(table([a, b]))
+        memory.flash()
+        try learn(&memory, [place(a)], of: 1, isFlash: true)
+        #expect(memory.errand(for: 1, isFlash: false) == nil && memory.errand(for: 1, isFlash: true) == nil)
+        // Except where something has changed since.
+        memory.begin(table([a, b, c]))
+        let cells = try #require(memory.errand(for: 1, isFlash: false)?.cells)
+        #expect(cells.share(within: place(c).outline) == 1 && cells.share(within: place(a).outline) == 0)
+        try learn(&memory, [place(c)], of: 1)
+        #expect(memory.errand(for: 1, isFlash: false) == nil && memory.places(of: 1, now: table([a, b, c])).count == 2)
+        // A search in room light, though, leaves something for the flash to do.
+        try learn(&memory, [place(a)], of: 2)
+        #expect(memory.errand(for: 2, isFlash: true) != nil)
+    }
+
+    /// While pieces are taken, one photo with flash serves many pages.
+    @Test func anOlderPhotoStillCounts() throws {
+        var memory = TableMemory()
+        #expect(memory.errand(for: 1, isFlash: true) == nil)
+        memory.begin(table([a, b]))
+        #expect(memory.errand(for: 1, isFlash: true) == nil)
+        memory.flash()
+        // One piece is taken, and another one shows up.
+        let now = table([b, c])
+        memory.begin(now)
+        let old = try #require(memory.errand(for: 1, isFlash: true))
+        #expect(old.cells == nil && memory.isCurrent(old))
+        memory.learn([place(a), place(b)], from: old)
+        #expect(memory.places(of: 1, now: now) == [place(b)] && memory.errand(for: 1, isFlash: true) == nil)
+        // Room light only has to tell what the photo cannot know.
+        let new = try #require(memory.errand(for: 1, isFlash: false)), cells = try #require(new.cells)
+        #expect(cells.share(within: place(a).outline) == 1 && cells.share(within: place(c).outline) == 1 && cells.share(within: place(b).outline) == 0)
+        memory.learn([place(c)], from: new)
+        #expect(Set(memory.places(of: 1, now: now).map(\.middle)) == Set([place(b), place(c)].map(\.middle)))
+        // The other way round: what the photo does not show is doubtful, unless it was not there yet.
+        try learn(&memory, [place(b), place(c)], of: 2)
+        try learn(&memory, [], of: 2, isFlash: true)
+        #expect(memory.places(of: 2, now: now) == [place(c), place(b).doubted])
+        // The next photo.
+        memory.flash()
+        #expect(!memory.isCurrent(old) && memory.errand(for: 1, isFlash: true)?.cells?.share(within: place(c).outline) == 1)
     }
 
     @Test func otherLightIsWorthAnotherSearch() throws {
         var memory = TableMemory()
         let now = table([a, b])
         memory.begin(now)
+        memory.flash()
         try learn(&memory, [place(a)], of: 1)
-        try learn(&memory, [place(a)], of: 1, isFlash: true)
+        try learn(&memory, [place(a)], of: 2, isFlash: true)
         memory.searchAgain(isFlash: false)
-        #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil && memory.errand(for: 1, isFlash: true) == nil)
+        // What the flash has shown does not depend on the light in the room.
+        #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil && memory.errand(for: 2, isFlash: false) == nil)
         // Until that is done, what was found before holds.
         #expect(memory.places(of: 1, now: now) == [place(a)])
     }

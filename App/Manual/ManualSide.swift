@@ -7,7 +7,7 @@ struct ManualSide: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        PageView(reader: reader, picked: model.target?.hit) { model.look(for: $0) }
+        PageView(reader: reader, picked: model.target?.hit) { model.look(for: $0) } point: { model.point(at: $0) }
             .overlay { GeometryReader { room in if let hover = reader.hover { PieceTag(hover: hover, room: room.size) } } }
             .overlay(alignment: .leading) { TurnHint(symbol: "chevron.left", isVisible: reader.turningSide == .left) }
             .overlay(alignment: .trailing) { TurnHint(symbol: "chevron.right", isVisible: reader.turningSide == .right) }

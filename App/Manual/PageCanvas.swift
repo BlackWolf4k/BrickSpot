@@ -9,8 +9,10 @@ struct PageView: NSViewRepresentable {
     let picked: PiecePointer.Hit?
     /// A piece was picked, or put away again.
     let pick: (PieceTarget?) -> Void
+    /// The pointer has come to rest on a piece, or has left it.
+    let point: (PiecePointer.Hit?) -> Void
 
-    func makeNSView(context: Context) -> PageCanvas { PageCanvas(reader: reader, onPick: pick) }
+    func makeNSView(context: Context) -> PageCanvas { PageCanvas(reader: reader, onPick: pick, onPoint: point) }
 
     func updateNSView(_ canvas: PageCanvas, context: Context) {
         canvas.show(page: reader.page)
@@ -23,6 +25,7 @@ struct PageView: NSViewRepresentable {
 final class PageCanvas: NSView {
     private let reader: Reader
     private let onPick: (PieceTarget?) -> Void
+    private let onPoint: (PiecePointer.Hit?) -> Void
 
     /// Everything that moves and zooms together, laid out in page points.
     private let sheet = CALayer()
@@ -47,14 +50,16 @@ final class PageCanvas: NSView {
     private var obeyed = Reader.ZoomRequest()
     private var settled = Reader.Doubt()
     private var tagging: Task<Void, Never>?
+    private var pointing: Task<Void, Never>?
     private var sharpening: Task<Void, Never>?
     private var chooser: NSPopover?
 
     private var size: CGSize { reader.pages.pageSize }
 
-    init(reader: Reader, onPick: @escaping (PieceTarget?) -> Void) {
+    init(reader: Reader, onPick: @escaping (PieceTarget?) -> Void, onPoint: @escaping (PiecePointer.Hit?) -> Void) {
         self.reader = reader
         self.onPick = onPick
+        self.onPoint = onPoint
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -341,6 +346,7 @@ final class PageCanvas: NSView {
             hit = found
             stopTagging()
             light()
+            point()
             if found != nil {
                 tagging = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(0.3))
@@ -352,6 +358,14 @@ final class PageCanvas: NSView {
         if reader.turningSide != edge { reader.turningSide = edge }
         if reader.isNearBottom != (p.y < 72) { reader.isNearBottom = p.y < 72 }
         setCursor()
+    }
+
+    /// Tells what the pointer rests on. On its way there it crosses other pieces, which nobody wants to see.
+    private func point(after delay: Duration = .milliseconds(90)) {
+        pointing?.cancel()
+        pointing = Task { [weak self] in
+            if (try? await Task.sleep(for: delay)) != nil, let self { onPoint(hit) }
+        }
     }
 
     /// Lights up the piece under the pointer, unless it is lit already because the camera is looking for it.
@@ -376,6 +390,7 @@ final class PageCanvas: NSView {
         hit = nil
         mark.show(nil)
         stopTagging()
+        point(after: .zero)
     }
 
     private func stopTagging() {
@@ -474,6 +489,19 @@ final class PageCanvas: NSView {
         keeper.flash()
     }
 }
+
+#if DEBUG
+extension PageCanvas {
+    /// The first point of the open page, going down line by line, where there is a piece like this.
+    func place(of isMeant: (PiecePointer.Hit) -> Bool) -> CGPoint? {
+        for y in stride(from: bounds.maxY - 4, to: 0, by: -5) { for x in stride(from: CGFloat(4), to: bounds.maxX, by: 5) {
+            let p = CGPoint(x: x, y: y)
+            if let hit = pagePoint(p).flatMap({ reader.pointer?.hit(at: $0, page: shown) }), isMeant(hit) { return p }
+        } }
+        return nil
+    }
+}
+#endif
 
 extension PageCanvas: NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {

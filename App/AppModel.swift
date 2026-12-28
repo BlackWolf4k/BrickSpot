@@ -1,14 +1,16 @@
 import ManualKit
 import SwiftUI
 
-/// What the whole window is about: the open manual, a running import, and the piece that was picked.
+/// What the whole window is about: the open manual, a running import, and the piece that is to be lit up on the table.
 @Observable
 final class AppModel {
     private(set) var reader: Reader?
     private(set) var job: ImportJob?
     private(set) var problem: String?
-    /// The piece that was picked in the manual, to be lit up on the table.
+    /// The piece that was picked in the manual, which stays lit up on the table.
     private(set) var target: PieceTarget?
+    /// The piece that the pointer rests on, which is lit up for that long; all that it may be if the manual does not tell for sure.
+    private(set) var pointed: [PieceTarget] = []
     let spotter = Spotter()
     /// Until it is known which manual to show.
     private(set) var isStarting = true
@@ -53,10 +55,21 @@ final class AppModel {
 
     func dismissProblem() { problem = nil }
 
-    /// Lights up a piece on the table, or nothing any more.
+    /// Lights up a piece on the table and keeps it lit, or puts it away.
     func look(for target: PieceTarget?) {
         self.target = target
+        pointed = []
         if let target { spotter.look(for: target.element, step: target.step, count: target.quantityInStep ?? 1) } else { spotter.putAway() }
+    }
+
+    /// The pointer has come to rest on a piece, or has left it.
+    func point(at hit: PiecePointer.Hit?) {
+        var new = hit.flatMap { reader?.targets(for: $0) } ?? []
+        // The picked one is lit already.
+        if new.count == 1, new[0].element.id == target?.element.id, new[0].step == target?.step { new = [] }
+        guard new != pointed else { return }
+        pointed = new
+        spotter.point(at: new.map(\.element), step: new.first?.step, count: new.count == 1 ? new[0].quantityInStep ?? 1 : 1)
     }
 
     /// The piece was taken for the wrong part: lets the user say what it is.
@@ -68,6 +81,7 @@ final class AppModel {
 
     /// The table is searched for whatever the open page needs, before anybody asks.
     func pageChanged() {
+        point(at: nil)
         if let target, target.hit.page != reader?.page { look(for: nil) }
         spotter.expect(reader?.needs ?? [])
     }

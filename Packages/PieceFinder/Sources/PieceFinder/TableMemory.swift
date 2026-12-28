@@ -40,8 +40,8 @@ public struct TableMemory: Sendable {
     /// When each part was last searched for, in room light and with the flash.
     private var searched: [Search: Int] = [:]
     private var answers: [Answer] = []
-    /// Number of the moment that is being searched.
-    private var current = 0
+    /// Number of the moment that is being searched, and of the last photo with flash; 0 stands for none.
+    private var current = 0, flashed = 0
     private var lastMoment = 0, lastAnswer = 0
 
     public init() {}
@@ -63,25 +63,39 @@ public struct TableMemory: Sendable {
         current = add(glance)
     }
 
-    /// What there is to search for a part in a picture that was taken now; nothing if that has been done.
+    /// The table was photographed with flash as it is now. That photo is good for as long as nothing changes, and after that for the rest of it.
+    public mutating func flash() { flashed = current }
+
+    /// What there is to search for a part, in the picture that was taken now or in the last photo with flash; nothing if that has been done. The
+    /// search of a photo with flash takes in what room light showed then, so in room light only what has changed since is left to be done.
     public func errand(for part: Int, isFlash: Bool) -> Errand? {
-        guard let now = moments[current] else { return nil }
-        guard let last = searched[Search(part: part, isFlash: isFlash)], let then = moments[last] else { return Errand(part: part, isFlash: isFlash, cells: nil, moment: current) }
+        let moment = isFlash ? flashed : current
+        guard let now = moments[moment] else { return nil }
+        let last = [searched[Search(part: part, isFlash: true)], isFlash ? nil : searched[Search(part: part, isFlash: false)]].compactMap(\.self).max()
+        guard let last, let then = moments[last] else { return Errand(part: part, isFlash: isFlash, cells: nil, moment: moment) }
         let cells = now.changes(since: then)
-        return last != current && cells.contains(true) ? Errand(part: part, isFlash: isFlash, cells: cells, moment: current) : nil
+        return last < moment && cells.contains(true) ? Errand(part: part, isFlash: isFlash, cells: cells, moment: moment) : nil
     }
 
+    /// Whether the pictures still are those in which this was to be searched for.
+    public func isCurrent(_ e: Errand) -> Bool { e.moment == (e.isFlash ? flashed : current) && moments[e.moment] != nil }
+
     /// Adds what a search has found. A photo with flash shows more than room light: doubtful places only hold until it has been searched, and
-    /// what only room light is sure of is doubtful then. Otherwise sure places stay known even if a later search misses them. A search that
-    /// ended early, because it had found enough, may have to be made again.
-    public mutating func learn(_ finds: [Place], from errand: Errand, isComplete: Bool = true) {
+    /// what only room light is sure of is doubtful then. Otherwise sure places stay known even if a later search misses them.
+    public mutating func learn(_ finds: [Place], from errand: Errand) {
         let part = errand.part
-        guard moments[errand.moment] != nil else { return }
-        let old = known[part] ?? [], new = finds.map { Known(place: $0, moment: errand.moment, isFlash: errand.isFlash) }, isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
+        guard let then = moments[errand.moment] else { return }
+        // Something may have changed there since the picture was taken.
+        var seen = Changes(now: moments[current] ?? then, moments)
+        let new = finds.filter { seen.isUntouched($0, since: errand.moment) }.map { Known(place: $0, moment: errand.moment, isFlash: errand.isFlash) }
+        let old = known[part] ?? [], isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
         func isUnseen(_ k: Known, by others: [Known]) -> Bool { !k.isFlash && !others.contains { $0.isFlash && $0.place.isSame(as: k.place) } }
-        func isOld(_ k: Known) -> Bool { errand.cells?.share(within: k.place.outline) == 0 }
+        /// Whether this search has nothing to say about a place: it did not look there, or something has changed there after the picture.
+        func isOld(_ k: Known) -> Bool {
+            errand.cells?.share(within: k.place.outline) == 0 || k.moment > errand.moment && moments[k.moment].map { $0.changes(since: then).isOther(within: k.place.outline) } ?? false
+        }
         var sure = (new + old).filter(\.place.isSure), doubts = ((isSettled ? [] : new) + old.filter { !errand.isFlash || isOld($0) }).filter { !$0.place.isSure }
-        if isSettled || errand.isFlash && isComplete {
+        if isSettled || errand.isFlash {
             let denied = sure.filter { k in isSettled ? k.moment == errand.moment && isUnseen(k, by: old) : !isOld(k) && isUnseen(k, by: new) }
             sure.removeAll { k in denied.contains { $0.place == k.place } }
             doubts += denied.map { Known(place: $0.place.doubted, moment: $0.moment, isFlash: false) }
@@ -89,7 +103,8 @@ public struct TableMemory: Sendable {
         var out: [Known] = []
         for k in sure + doubts where !out.contains(where: { $0.place.isSame(as: k.place) }) { out.append(k) }
         known[part] = out
-        if isComplete { searched[Search(part: part, isFlash: errand.isFlash)] = errand.moment }
+        let search = Search(part: part, isFlash: errand.isFlash)
+        searched[search] = max(searched[search] ?? 0, errand.moment)
     }
 
     /// Where a part lies as far as is known, what somebody said about it first.
@@ -108,6 +123,7 @@ public struct TableMemory: Sendable {
     public mutating func forget() {
         known = [:]
         searched = [:]
+        flashed = 0
         moments = moments.filter { m in answers.contains { $0.moment == m.key } }
     }
 
@@ -135,7 +151,7 @@ public struct TableMemory: Sendable {
     // MARK: Details
 
     private mutating func add(_ glance: Glance) -> Int {
-        let used = Set(known.values.joined().map(\.moment) + searched.values + answers.map(\.moment) + [current])
+        let used = Set(known.values.joined().map(\.moment) + searched.values + answers.map(\.moment) + [current, flashed])
         moments = moments.filter { used.contains($0.key) }
         lastMoment += 1
         moments[lastMoment] = glance

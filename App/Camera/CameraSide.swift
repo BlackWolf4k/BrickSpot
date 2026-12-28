@@ -1,7 +1,8 @@
 import ManualKit
 import SwiftUI
 
-/// The right side of the window: the live picture of the table with the picked piece lit up, and below it what there is to say about it.
+/// The right side of the window: the live picture of the table with the piece lit up that the manual points at, and below it what there is to say
+/// about it.
 struct CameraSide: View {
     @Environment(AppModel.self) private var model
 
@@ -20,7 +21,7 @@ struct CameraSide: View {
                     .frame(height: Plan.bar)
                     layout {
                         TablePicture(spotter: spotter).frame(width: plan.picture.width, height: plan.picture.height)
-                        TableCard(target: model.target, isBeside: plan.isBeside, size: plan.card)
+                        TableCard(targets: model.pointed.isEmpty ? [model.target].compactMap { $0 } : model.pointed, isPicked: model.pointed.isEmpty, isBeside: plan.isBeside, size: plan.card)
                             .frame(width: plan.card.width, height: plan.card.height, alignment: .topLeading)
                     }
                     .frame(maxHeight: .infinity)

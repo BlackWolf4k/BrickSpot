@@ -5,11 +5,12 @@ import SwiftUI
 import simd
 
 /// Watches the table and knows where things lie before anybody asks. Whenever the table changes or a page is turned, it searches one still
-/// picture for every part the open page needs, in the background. A picked piece therefore usually lights up at once; if it is not known yet,
-/// it is searched first, and with the flash if room light does not show as many as the step needs.
+/// picture for every part the open page needs, in the background, and once with the flash if room light does not show them all. Nothing lights
+/// up for that. A piece that the pointer rests on, or that was picked, therefore usually lights up at once; if it is not known yet, it is
+/// searched first.
 @Observable
 final class Spotter {
-    /// How the search for the picked piece is going, or what keeps the table from being searched at all.
+    /// How the search for the piece that is asked for is going, or what keeps the table from being searched at all.
     enum Phase: Equatable {
         case looking
         /// Once more, with the flash.
@@ -28,7 +29,7 @@ final class Spotter {
         var isSearching: Bool { [.looking, .flashing, .measuring].contains(self) }
     }
 
-    /// A place where the picked piece lies or may lie, lit up in the live picture.
+    /// A place where the piece that is asked for lies or may lie, lit up in the live picture.
     struct Light: Identifiable, Equatable {
         enum State { case lit, covered, taken }
 
@@ -61,14 +62,29 @@ final class Spotter {
     }
 
     let camera = CameraLink()
-    private(set) var phase = Phase.done
     private(set) var progress = Progress()
-    private(set) var lights: [Light] = []
     private(set) var note: Note?
-    /// Whether the part library knows what the picked piece looks like.
-    private(set) var isKnown = true
-    /// Pieces that disappeared from where they were lit up.
-    private(set) var takenCount = 0
+    /// The piece that was picked in the manual, and the one that the pointer rests on, which comes first for that long.
+    private(set) var picked: Quest?
+    private(set) var pointed: Quest?
+    /// What keeps the table from being searched: any phase but those of a quest.
+    private var obstacle: Phase?
+
+    var phase: Phase {
+        guard obstacle == nil, let quest else { return obstacle ?? .done }
+        // For a piece under the pointer, the search for the whole page may still show more.
+        return !quest.isPicked && quest.phase == .done && !progress.isDone && quest.lights.count(where: \.isSure) < quest.count ? .looking : quest.phase
+    }
+    var lights: [Light] { quest?.lights ?? [] }
+    /// Whether the part library knows what the piece looks like.
+    var isKnown: Bool { quest?.isKnown ?? true }
+    var takenCount: Int { quest?.takenCount ?? 0 }
+
+    /// Whether a photo with flash may show what room light does not. It is only taken for a picked piece, or for the whole page.
+    var canLookCloser: Bool { usesFlash && camera.feed?.hasFlash == true && seen.map { !$0.isFlashed && !$0.hasGoodPhoto } ?? false }
+
+    private var quest: Quest? { pointed ?? picked }
+    private var quests: [Quest] { [pointed, picked].compactMap { $0 } }
 
     /// Whether the flash may help out.
     var usesFlash = Settings.value("Flash") ?? true {
@@ -92,25 +108,31 @@ final class Spotter {
         }
     }
 
-    @ObservationIgnored private var wanted: (element: ManualIndex.Element, step: Int?, count: Int)?
     /// What the open page needs.
     @ObservationIgnored private var needs: [ManualIndex.Need] = []
+    /// When the last page was turned, and whether that was so soon after the one before that nobody can have read it.
+    @ObservationIgnored private var lastTurn: ContinuousClock.Instant?
+    @ObservationIgnored private var isLeafing = false
+    /// Whether the open page has had its photo with flash, or does not need one.
+    @ObservationIgnored private var isPhotoSettled = false
     @ObservationIgnored private var finder: Task<Finder?, Never>?
+    /// Parts that cannot be found, because the part library does not know what they look like.
+    @ObservationIgnored private var shapeless: Set<Int> = []
     @ObservationIgnored private var memory = TableMemory()
     @ObservationIgnored private var seen: Seen?
     /// Everything that follows the table, one thing after the other, and the search for what nobody has asked for yet, next to it.
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var ahead: Task<Void, Never>?
+    /// Looks for the piece under the pointer, next to all that.
+    @ObservationIgnored private var pointing: Task<Void, Never>?
+    /// A photo with flash that is being taken. It goes on whatever else is asked for in the meantime.
+    @ObservationIgnored private var photographing: Task<Void, Never>?
     @ObservationIgnored private var survey: Task<Void, Never>?
     /// How the light falls on the table, measured all the time, and how it was when it last mattered.
     @ObservationIgnored private var meter = LightMeter()
     @ObservationIgnored private var metering: Task<Void, Never>?
     @ObservationIgnored private var isMetering = true
     @ObservationIgnored private var lighting = TableLight()
-    /// The user was not happy with what room light showed.
-    @ObservationIgnored private var insistsOnFlash = false
-    /// Photos with flash since the piece was picked, and what the table looked like at the last one.
-    @ObservationIgnored private var flashes: (count: Int, last: Glance?) = (0, nil)
     /// From photos to the live picture, which is the same for all photos of a camera.
     @ObservationIgnored private var mapping: PhotoMapping?
     @ObservationIgnored private var lastLight = 0
@@ -158,29 +180,60 @@ final class Spotter {
         restart()
     }
 
-    /// Another page is open.
+    /// Another page is open. Everything its steps need is searched for right away.
     func expect(_ needs: [ManualIndex.Need]) {
+        isLeafing = lastTurn.map { $0.duration(to: .now) < .milliseconds(400) } ?? false
+        lastTurn = .now
+        isPhotoSettled = false
         self.needs = needs
         progress = Progress(total: needs.count)
         count()
         wake()
     }
 
-    /// Lights up a piece that was picked in the manual.
+    /// Lights up a piece that was picked in the manual, until it is put away.
     func look(for element: ManualIndex.Element, step: Int?, count: Int) {
-        clear()
-        wanted = (element, step, count)
+        note = nil
+        pointing?.cancel()
+        // Usually the pointer has lit it up already, and it just stays.
+        let new = pointed.flatMap { $0.isAbout([element], step: step) ? $0 : nil } ?? Quest([element], step: step, count: count, isPicked: true)
+        new.isPicked = true
+        picked = new
+        pointed = nil
         // What is known already shows at once.
-        show()
-        phase = sureCount >= count ? .done : .looking
+        show(new)
+        new.phase = sureCount(new) >= new.left ? .done : .looking
         wake()
     }
 
     /// No piece is picked any more.
     func putAway() {
-        guard wanted != nil else { return }
-        clear()
+        guard picked != nil else { return }
+        picked = nil
+        note = nil
         wake()
+    }
+
+    /// The pointer rests on a piece in the manual, which lights up for that long; if there are several `elements`, it may be any of them. None
+    /// at all means that the pointer has left, and a picked piece shows again.
+    func point(at elements: [ManualIndex.Element], step: Int?, count: Int) {
+        guard pointed?.isAbout(elements, step: step) != true else { return }
+        pointing?.cancel()
+        guard !elements.isEmpty, picked?.isAbout(elements, step: step) != true else {
+            pointed = nil
+            if let picked { show(picked) }
+            return
+        }
+        let new = Quest(elements, step: step, count: count, isPicked: false)
+        new.isKnown = !elements.allSatisfy { shapeless.contains($0.id) }
+        show(new)
+        if let s = seen, !s.views.isEmpty, !isUnfinished(new, s) { new.phase = .done }
+        pointed = new
+        lastStir = .now
+        if camera.state == .resting { return wake() }
+        // As long as the table has not been seen, its turn comes right after that.
+        guard new.phase != .done, seen != nil, let finder else { return }
+        pointing = Task(priority: .userInitiated) { if let finder = await finder.value, !Task.isCancelled { await search(for: new, finder) } }
     }
 
     func choose(_ source: CameraSource) {
@@ -192,8 +245,8 @@ final class Spotter {
 
     /// Whatever was found before was not good enough.
     func lookAgain() {
-        flashes = (0, nil)
-        insistsOnFlash = wanted != nil
+        picked?.flashes = (0, nil)
+        picked?.insistsOnFlash = true
         forgetTable()
         wake()
     }
@@ -204,22 +257,9 @@ final class Spotter {
         survey?.cancel()
         camera.stand?.isFresh = false
         camera.showSample(step)
-        flashes = (0, nil)
-        takenCount = 0
-        lights = []
+        for q in quests { q.startAnew() }
         forgetTable()
         wake()
-    }
-
-    private func clear() {
-        wanted = nil
-        isKnown = true
-        insistsOnFlash = false
-        flashes = (0, nil)
-        lights = []
-        note = nil
-        takenCount = 0
-        if phase.isSearching { phase = .done }
     }
 
     // MARK: Following the table
@@ -234,10 +274,15 @@ final class Spotter {
         var isFlashed = false
 
         var isDark: Bool { glance.brightness < 0.05 }
+        var photo: View? { views.first(where: \.isFlash) }
+        /// Whether little has changed since the last photo with flash, so that another one would not show more.
+        var hasGoodPhoto: Bool { photo.map { glance.changes(since: $0.glance).share() < Spotter.renewal } ?? false }
     }
 
     private struct View: Sendable {
         let picture: Photo, isFlash: Bool, look: Look
+        /// What the table looked like then. A photo with flash may be older than the rest.
+        let glance: Glance
 
         var size: SIMD2<Float> { SIMD2(Float(picture.width), Float(picture.height)) }
     }
@@ -245,6 +290,8 @@ final class Spotter {
     /// From these shares of the picture on, the table is not the same any more, and so much is another that nobody just took or moved a few
     /// pieces: the camera or the light has changed, or the whole table was swept.
     private static let change: Float = 0.004, upheaval: Float = 0.06
+    /// If less than this has changed since the last photo with flash, it is still good. A plate 2 × 3 covers about 0.3 %.
+    private static let renewal: Float = 0.02
 
     /// Goes on with what matters most now.
     private func restart() {
@@ -255,51 +302,56 @@ final class Spotter {
 
     private func run() async {
         guard let feed = await camera.connect(), let task = finder else { return }
-        guard let finder = await task.value else { phase = .blind; return }
+        guard let finder = await task.value else { obstacle = .blind; return }
+        shapeless = Set(finder.parts.filter { !$0.isKnown }.map(\.id))
+        await photographing?.value
         guard !Task.isCancelled else { return }
         if metering == nil {
             metering = Task { [weak self] in await self?.followLight(feed, finder) }
             film()
         }
-        if let wanted { isKnown = finder.parts.first { $0.id == wanted.element.id }?.isKnown ?? false } else {
-            // Whoever leafs through the manual does not stay on every page.
-            try? await Task.sleep(for: .milliseconds(250))
-        }
+        // Whoever leafs through the manual does not stay on every page.
+        if isLeafing, quests.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         while !Task.isCancelled {
             guard await see(feed, finder) else {
                 try? await Task.sleep(for: .milliseconds(300))
                 restIfQuiet()
                 continue
             }
-            await hunt(feed, finder)
+            for q in quests { await hunt(q, feed, finder) }
             guard !Task.isCancelled else { return }
             // Any lower, and macOS would leave it to the slow cores.
-            let rest = Task(priority: .medium) { await lookAhead(finder) }
+            let rest = Task(priority: .medium) { await lookAhead(feed, finder) }
             ahead = rest
-            _ = await follow()
+            let isClear = await follow(feed)
             rest.cancel()
+            if isClear, !Task.isCancelled { await flash(feed, finder) }
         }
     }
 
     /// Makes sure that `seen` is the table as it is now: what is known already if nothing has changed, or else a new look at it in room light.
     private func see(_ feed: any TableFeed, _ finder: Finder) async -> Bool {
-        if var s = seen, let now = camera.glance, now.changes(since: s.glance).share() < Self.change, !s.views.isEmpty {
+        if var s = seen, let now = camera.glance, !isOutdated(s, now.changes(since: s.glance)), !s.views.isEmpty {
             isInSight()
             if meter.light.isNotably(differentFrom: lighting, by: 2), let stand = camera.stand?.camera, let frame = feed.frame, let picture = await Self.photo(frame) {
                 // Nothing has moved, but it looks different in this light.
                 lighting = meter.light
                 let room = await Self.look(picture, false, stand, light: lighting)
                 guard !Task.isCancelled else { return false }
-                s.views = s.views.filter(\.isFlash) + [View(picture: picture, isFlash: false, look: room)]
+                s.views = s.views.filter(\.isFlash) + [View(picture: picture, isFlash: false, look: room, glance: s.glance)]
                 memory.searchAgain(isFlash: false)
                 seen = s
             }
             // Only the camera may turn out to stand differently.
             guard let stand = camera.stand?.camera, s.views.contains(where: { stand.isNotably(differentFrom: $0.look.scene.camera) }) else { return true }
             let room = await roomLook(s)
-            for (i, v) in s.views.enumerated() { s.views[i] = View(picture: v.picture, isFlash: v.isFlash, look: v.isFlash ? await Self.look(v.picture, true, stand, room, light: v.look.light) : room ?? v.look) }
+            for (i, v) in s.views.enumerated() { s.views[i] = View(picture: v.picture, isFlash: v.isFlash, look: v.isFlash ? await Self.look(v.picture, true, stand, room, light: v.look.light) : room ?? v.look, glance: v.glance) }
             guard !Task.isCancelled else { return false }
             memory.forget()
+            if let photo = s.photo {
+                memory.begin(photo.glance)
+                memory.flash()
+            }
             memory.begin(s.glance)
             seen = s
             return true
@@ -308,103 +360,143 @@ final class Spotter {
         var s = Seen(glance: glance)
         if !s.isDark, await camera.isPaused(picture) {
             // What is known stays known until the picture moves again.
-            if !Task.isCancelled { phase = .paused }
+            if !Task.isCancelled { obstacle = .paused }
             return false
         }
+        // The last photo with flash still shows whatever has not been touched since.
+        var photo = seen?.photo
+        if let p = photo, glance.changes(since: p.glance).share() > Self.upheaval { photo = nil }
         if let old = seen, glance.changes(since: old.glance).share() > Self.upheaval {
             memory.forget()
             pickups = []
+            isPhotoSettled = false
+            photo = nil
         }
         // The first time, this is quicker than waiting for the next measurement.
         if !s.isDark { meter = await Self.measured(meter, frame, finder) }
         if meter.light.isNotably(differentFrom: lighting, by: 2) { memory.searchAgain(isFlash: false) }
         if meter.light.isNotably(differentFrom: lighting) { lighting = meter.light }
-        if !s.isDark, let look = await look(picture, isFlash: false, focal: nil, finder) { s.views = [View(picture: picture, isFlash: false, look: look)] }
+        if !s.isDark, let look = await look(picture, isFlash: false, focal: nil, finder) { s.views = [photo, View(picture: picture, isFlash: false, look: look, glance: glance)].compactMap(\.self) }
         guard !Task.isCancelled else { return false }
         memory.begin(glance)
         seen = s
-        if s.views.isEmpty { phase = s.isDark ? .dark : .empty } else { isInSight() }
+        if s.views.isEmpty { obstacle = s.isDark ? .dark : .empty } else { isInSight() }
         count()
         return true
     }
 
-    /// Nothing keeps the table from being searched any more.
-    private func isInSight() { if [.dark, .paused, .empty, .measuring].contains(phase) { phase = wanted == nil ? .done : .looking } }
+    /// Whether the table has to be looked at again after these changes. A small piece does not change much, but if one was taken, it is another table.
+    private func isOutdated(_ s: Seen, _ changes: [Bool]) -> Bool { changes.share() >= Self.change || pickups.contains { $0.look == s.time } }
 
-    /// Finds the picked piece, whatever that takes.
-    private func hunt(_ feed: any TableFeed, _ finder: Finder) async {
-        guard let wanted, let s = seen, !s.views.isEmpty else { return }
-        guard isKnown else { phase = .done; return }
-        let id = wanted.element.id
-        if !insistsOnFlash || !usesFlash || !feed.hasFlash {
-            if sureCount < left, s.views.contains(where: { memory.errand(for: id, isFlash: $0.isFlash) != nil }) { phase = .looking }
-            for v in s.views { await search(id, left, in: v, finder) }
+    /// Nothing keeps the table from being searched any more.
+    private func isInSight() { if let obstacle, obstacle != .blind { self.obstacle = nil } }
+
+    /// Finds a piece, whatever that takes.
+    private func hunt(_ q: Quest, _ feed: any TableFeed, _ finder: Finder) async {
+        // If nobody is happy with what room light shows, there is no point in showing it again.
+        if !q.insistsOnFlash || !needsFlash(q, feed) { await search(for: q, finder) }
+        guard !Task.isCancelled, needsFlash(q, feed) else { return }
+        // What is certain can be taken already, doubtful ones wait for the photo. Nobody's hand should be in it.
+        q.lights.removeAll { $0.state != .taken && !$0.isSure }
+        q.phase = .flashing
+        if q.lights.contains(where: { $0.state != .taken }), await !follow(feed, until: q) { return }
+        q.flashes = (q.flashes.count + 1, seen?.glance)
+        await flash(feed, finder)
+        q.insistsOnFlash = false
+        await search(for: q, finder)
+    }
+
+    /// Looks for a piece in the pictures there are, and lights it up.
+    private func search(for q: Quest, _ finder: Finder) async {
+        guard let s = seen, !s.views.isEmpty else { return }
+        q.isKnown = !q.elements.allSatisfy { shapeless.contains($0.id) }
+        if isUnfinished(q, s) { q.phase = .looking }
+        for v in s.views {
+            await search(q.elements.map(\.id), in: v, finder)
             guard !Task.isCancelled else { return }
-            show()
+            show(q)
         }
-        if needsFlash(feed) {
-            // What is certain can be taken already, doubtful ones wait for the photo. Nobody's hand should be in it.
-            lights.removeAll { $0.state != .taken && !$0.isSure }
-            phase = .flashing
-            if lights.contains(where: { $0.state != .taken }), await !follow(untilCalm: true) { return }
-            await flash(feed, finder)
-            for v in seen?.views ?? [] { await search(id, left, in: v, finder) }
-            guard !Task.isCancelled else { return }
-            show()
-        }
-        insistsOnFlash = false
-        phase = .done
+        q.phase = .done
+    }
+
+    /// Whether there is still something to be searched for a piece.
+    private func isUnfinished(_ q: Quest, _ s: Seen) -> Bool {
+        q.elements.contains { e in places(of: e.id).count(where: \.isSure) < q.left && s.views.contains { memory.errand(for: e.id, isFlash: $0.isFlash) != nil } }
     }
 
     /// Only if room light does not show enough, and not again and again while somebody is working at the table.
-    private func needsFlash(_ feed: any TableFeed) -> Bool {
-        guard usesFlash, feed.hasFlash, let s = seen, !s.isFlashed, left > 0 else { return false }
-        return insistsOnFlash || sureCount < left && flashes.count < 3 && flashes.last.map { s.glance.changes(since: $0).share() > 0.02 } ?? true
+    private func needsFlash(_ q: Quest, _ feed: any TableFeed) -> Bool {
+        guard q.isPicked, q.isKnown, usesFlash, feed.hasFlash, let s = seen, !s.views.isEmpty, !s.isFlashed, q.left > 0 else { return false }
+        return q.insistsOnFlash || !s.hasGoodPhoto && sureCount(q) < q.left && q.flashes.count < 3 && q.flashes.last.map { s.glance.changes(since: $0).share() > Self.renewal } ?? true
     }
+
+    /// The same for everything the open page needs, but only once for each page, and again if the pile was swept. One part that is not in sight is
+    /// reason enough, and the photo then serves all the others too.
+    private func needsFlash(_ feed: any TableFeed) -> Bool {
+        guard !isPhotoSettled, usesFlash, feed.hasFlash, let s = seen, !s.views.isEmpty, !s.isFlashed, !s.hasGoodPhoto else { return false }
+        return needs.contains { !shapeless.contains($0.element) && isShort($0) && memory.errand(for: $0.element, isFlash: false) == nil }
+    }
+
+    /// Whether fewer of a part are sure than the open page needs.
+    private func isShort(_ n: ManualIndex.Need) -> Bool { places(of: n.element).count(where: \.isSure) < n.count }
 
     /// So many parts are searched for at the same time when nobody is waiting: while the graphics processor compares one with the whole table,
     /// the processor lays others exactly over their places.
     private static let atOnce = 4
 
-    /// Goes through whatever else the open page needs, while nobody is waiting for it: first everything in the best picture, then what is
-    /// missing in the other one.
-    private func lookAhead(_ finder: Finder) async {
+    /// Finds all pieces of every part that the open page needs, in the best picture there is. Parts that are still missing come first.
+    private func lookAhead(_ feed: any TableFeed, _ finder: Finder) async {
         await judgePickups(finder)
         guard !Task.isCancelled else { return }
         for v in seen?.views ?? [] {
-            await withTaskGroup(of: Void.self) { group in
-                for (i, n) in needs.filter({ $0.element != wanted?.element.id }).enumerated() {
-                    if i >= Self.atOnce { await group.next(); count() }
-                    guard !Task.isCancelled else { return }
-                    group.addTask { await self.search(n.element, n.count, in: v, finder) }
-                }
-                for await _ in group { count() }
-            }
+            await search((needs.filter(isShort) + needs.filter { !isShort($0) }).map(\.element), in: v, finder)
             guard !Task.isCancelled else { return }
         }
-        count()
-        progress.isDone = true
+        refresh()
+        if !needsFlash(feed) {
+            if usesFlash, seen?.views.isEmpty == false { isPhotoSettled = true }
+            progress.isDone = true
+        }
         // The camera may have been moved since it was last measured.
         if camera.stand?.isFresh == false, let v = seen?.views.first { measure(v, finder) }
     }
 
-    /// Searches a picture for a part, unless as many places are sure as are needed. Where nothing has changed since the last time, there is
-    /// nothing to be done.
-    private func search(_ id: Int, _ count: Int, in v: View, _ finder: Finder) async {
-        guard !Task.isCancelled, places(of: id).count(where: \.isSure) < count, let errand = memory.errand(for: id, isFlash: v.isFlash) else { return }
-        // Some to choose from are nice to have; all of them would take much longer.
-        let enough = count + 2, found = await Self.find(errand, in: v.look, enough: enough, finder).map { Place($0, in: v.size) }
-        guard !Task.isCancelled else { return }
-        memory.learn(found, from: errand, isComplete: found.count(where: \.isSure) < enough)
+    /// Searches a picture for some parts.
+    private func search(_ parts: [Int], in v: View, _ finder: Finder) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (i, id) in parts.enumerated() {
+                if i >= Self.atOnce { await group.next(); refresh() }
+                guard !Task.isCancelled else { return }
+                group.addTask { await self.search(id, in: v, finder) }
+            }
+            for await _ in group { refresh() }
+        }
     }
 
-    /// Adds a photo with flash, laid over the live picture.
+    /// Searches a picture for a part. Where nothing has changed since the last time, there is nothing to be done.
+    private func search(_ id: Int, in v: View, _ finder: Finder) async {
+        guard !Task.isCancelled, let errand = memory.errand(for: id, isFlash: v.isFlash), let found = await Self.find(errand, in: v.look, finder) else { return }
+        // It is worth knowing even if somebody asks for something else by now, as long as it is still the same table.
+        if !Task.isCancelled || memory.isCurrent(errand) { memory.learn(found.map { Place($0, in: v.size) }, from: errand) }
+    }
+
+    /// Adds a photo with flash. It serves everything that is searched for on this table, so it is taken to its end whatever is asked for next.
     private func flash(_ feed: any TableFeed, _ finder: Finder) async {
+        isPhotoSettled = true
+        let photo = Task {
+            await takePhoto(feed, finder)
+            if !Task.isCancelled { photographing = nil }
+        }
+        photographing = photo
+        await photo.value
+    }
+
+    /// Takes a photo with flash, laid over the live picture.
+    private func takePhoto(_ feed: any TableFeed, _ finder: Finder) async {
         guard var s = seen else { return }
         // Whatever comes of it, once is enough for this table.
         seen?.isFlashed = true
         s.isFlashed = true
-        flashes = (flashes.count + 1, s.glance)
         for isLast in [false, true] {
             guard let before = await camera.calm(), !Task.isCancelled else { return }
             #if DEBUG
@@ -424,14 +516,18 @@ final class Spotter {
             // Every photo tells more precisely how the camera stands.
             camera.stand?.isFresh = false
             // Room light may show what the flash does not, and helps to tell colours apart, as long as it is still the same table.
-            if after.changes(since: s.glance).share() > 0.001 {
+            let changes = after.changes(since: s.glance)
+            if changes.share() > 0.001 {
+                // Nobody follows the table during a photo, but that must not keep anybody from taking a piece.
+                updateLights(changes, isSettled: !changes.reachesIn && changes.share(outside: lights.map(\.outline)) < Self.upheaval, s)
                 s = Seen(glance: after, isFlashed: true)
-                if let p = await Self.photo(frame), let room = await look(p, isFlash: false, focal: nil, finder) { s.views = [View(picture: p, isFlash: false, look: room)] }
+                if let p = await Self.photo(frame), let room = await look(p, isFlash: false, focal: nil, finder) { s.views = [View(picture: p, isFlash: false, look: room, glance: after)] }
                 guard !Task.isCancelled else { return }
                 memory.begin(after)
             }
             guard let look = await look(picture, isFlash: true, focal: still.equivalentFocal, room: await roomLook(s), finder), !Task.isCancelled else { return }
-            s.views.insert(View(picture: picture, isFlash: true, look: look), at: 0)
+            s.views = [View(picture: picture, isFlash: true, look: look, glance: s.glance)] + s.views.filter { !$0.isFlash }
+            memory.flash()
             seen = s
             return
         }
@@ -440,7 +536,7 @@ final class Spotter {
     /// Prepares a picture for the search, and first finds out how the camera stands if that is not known yet.
     private func look(_ picture: Photo, isFlash: Bool, focal: Float?, room: Look? = nil, _ finder: Finder) async -> Look? {
         if camera.stand?.camera == nil {
-            phase = .measuring
+            obstacle = .measuring
             let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? 26)
             guard let new = await Self.survey(picture, isFlash, focal, nil, finder) else { return nil }
             camera.stand?.set(new)
@@ -479,9 +575,9 @@ final class Spotter {
         }
     }
 
-    /// Follows the live picture, and notices when pieces are taken. Returns when the table needs another look, or with `untilCalm` as soon as
-    /// no hand is in the way of a photo, which is when it returns true.
-    private func follow(untilCalm: Bool = false) async -> Bool {
+    /// Follows the live picture, and notices when pieces are taken. Returns true as soon as no hand is in the way of a photo with flash, if one is
+    /// due: for a piece that is hunted, or for the open page. Returns false when the table needs another look first.
+    private func follow(_ feed: any TableFeed, until hunted: Quest? = nil) async -> Bool {
         guard let s = seen else { return false }
         let rhythm = camera.rhythm, long = rhythm.glances(in: .seconds(6))
         var before = s.glance, calm = 0, missed = 0
@@ -489,7 +585,7 @@ final class Spotter {
             try? await Task.sleep(for: rhythm.time(of: Rhythm.glance))
             guard !Task.isCancelled else { return false }
             if let stand = camera.stand?.camera, let used = s.views.first?.look.scene.camera, stand.isNotably(differentFrom: used) { return false }
-            if !untilCalm, !s.views.isEmpty, calm >= 2, meter.light.isNotably(differentFrom: lighting, by: 2) { return false }
+            if hunted == nil, !s.views.isEmpty, calm >= 2, meter.light.isNotably(differentFrom: lighting, by: 2) { return false }
             guard let now = camera.glance else {
                 missed += 1
                 if missed > rhythm.glances(in: .seconds(4)) { close(for: .missing); camera.sources.open(); restart(); return false }
@@ -502,11 +598,17 @@ final class Spotter {
             let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && !changes.isAllOver && calm < long
             // Whoever takes a piece does not change much else.
             updateLights(changes, isSettled: calm >= 3 && !hasArm && changes.share(outside: lights.map(\.outline)) < Self.upheaval, s)
-            if changes.share() < Self.change { settlePickups() }
-            if untilCalm {
-                if left <= 0 { return false }
+            if changes.share() < Self.change {
+                settlePickups()
+                // An arm was in the way of some lights.
+                if calm == 2 { refresh() }
+            }
+            if let hunted {
+                if hunted.left <= 0 { return false }
                 if calm >= 2, !hasArm { return true }
-            } else if calm >= Rhythm.search / Rhythm.glance, !hasArm, changes.share() >= Self.change || s.views.isEmpty && abs(now.brightness - s.glance.brightness) > 0.03 {
+            } else if calm >= 2, !hasArm, changes.share() < Self.change, isInView, needsFlash(feed) {
+                return true
+            } else if calm >= Rhythm.search / Rhythm.glance, !hasArm, isOutdated(s, changes) || s.views.isEmpty && abs(now.brightness - s.glance.brightness) > 0.03 {
                 lastStir = .now
                 return false
             }
@@ -517,23 +619,32 @@ final class Spotter {
 
     private func restIfQuiet() {
         let quiet = lastStir.duration(to: .now)
-        if !Task.isCancelled, quiet > Capture.restsAfter || quiet > Capture.restsUnseenAfter && !NSApp.occlusionState.contains(.visible) { close(for: .resting); work?.cancel() }
+        if !Task.isCancelled, quiet > Capture.restsAfter || quiet > Capture.restsUnseenAfter && !isInView { close(for: .resting); work?.cancel() }
+    }
+
+    /// Whether anybody can see the window. If not, nobody expects a flash.
+    private var isInView: Bool {
+        #if DEBUG
+        if Tour.isWanted { return true }
+        #endif
+        return NSApp.occlusionState.contains(.visible)
     }
 
     private func updateLights(_ changes: [Bool], isSettled: Bool, _ s: Seen) {
-        for i in lights.indices where lights[i].state != .taken {
-            let isGone = changes.isOther(within: lights[i].outline)
+        guard let q = quest else { return }
+        for i in q.lights.indices where q.lights[i].state != .taken {
+            let isGone = changes.isOther(within: q.lights[i].outline)
             if isGone, isSettled {
-                lights[i].state = .taken
-                takenCount += 1
+                q.lights[i].state = .taken
+                q.takenCount += 1
                 beforeTaking = s
-                pickedUp(lights[i], s)
+                pickedUp(q.lights[i], q, s)
             } else {
                 let state: Light.State = isGone ? .covered : .lit
-                if lights[i].state != state { lights[i].state = state }
+                if q.lights[i].state != state { q.lights[i].state = state }
             }
         }
-        if takenCount > 0, left <= 0, lights.contains(where: { $0.state != .taken }) { lights.removeAll { $0.state != .taken } }
+        if q.takenCount > 0, q.left <= 0, q.lights.contains(where: { $0.state != .taken }) { q.lights.removeAll { $0.state != .taken } }
     }
 
     // MARK: Pieces that were picked up
@@ -542,6 +653,8 @@ final class Spotter {
     /// Whoever just looks at it, or sorts the pile, puts it back.
     private struct Pickup {
         let light: Light, taking: Taking, report: Report, photos: [String: Photo], time = ContinuousClock.now
+        /// When the table was last looked at before that.
+        let look: Date
         /// By what the table looked like when it was last searched.
         var verdict: Taking.Verdict?
     }
@@ -549,18 +662,19 @@ final class Spotter {
     /// So long a piece has to stay away from the table to count as found.
     private static let patience = Duration.seconds(30)
 
-    private func pickedUp(_ light: Light, _ s: Seen) {
-        guard let part = wanted?.element.id, let look = s.views.first(where: { !$0.isFlash })?.look, let (new, photos) = report(.taken, at: light.middle, wasSure: light.place.wasSure, s) else { return }
+    private func pickedUp(_ light: Light, _ q: Quest, _ s: Seen) {
+        // If it may be one of several parts, taking it does not say which.
+        guard let part = q.element?.id, let look = s.views.first(where: { !$0.isFlash })?.look, let (new, photos) = report(.taken, of: q, at: light.middle, wasSure: light.place.wasSure, s) else { return }
         var report = new
         report.clip = keepClip()
-        pickups.append(Pickup(light: light, taking: Taking(of: part, from: light.place, places: memory.places(of: part, now: s.glance), before: s.glance, look: look), report: report, photos: photos))
+        pickups.append(Pickup(light: light, taking: Taking(of: part, from: light.place, places: memory.places(of: part, now: s.glance), before: s.glance, look: look), report: report, photos: photos, look: s.time))
     }
 
     /// Looks whether something that was picked up lies on the table again.
     private func judgePickups(_ finder: Finder) async {
         guard let s = seen, let v = s.views.first(where: { !$0.isFlash }) else { return }
         for p in pickups {
-            await search(p.taking.part, 1000, in: v, finder)
+            await search(p.taking.part, in: v, finder)
             let verdict = await Self.verdict(p.taking, memory.places(of: p.taking.part, now: s.glance), s.glance, v.look)
             guard !Task.isCancelled, let i = pickups.firstIndex(where: { $0.light.id == p.light.id }) else { return }
             pickups[i].verdict = verdict
@@ -570,10 +684,11 @@ final class Spotter {
             report.kind = .moved
             send(report, p.photos)
             // It is still to be found, unless another piece was picked in the meantime.
-            if let k = lights.firstIndex(where: { $0.id == p.light.id }) {
-                lights.remove(at: k)
-                takenCount -= 1
-                show()
+            for q in quests {
+                guard let k = q.lights.firstIndex(where: { $0.id == p.light.id }) else { continue }
+                q.lights.remove(at: k)
+                q.takenCount -= 1
+                show(q)
             }
         }
     }
@@ -628,6 +743,8 @@ final class Spotter {
     private func close(for reason: CameraLink.State = .waking) {
         cutClip()
         survey?.cancel()
+        photographing?.cancel()
+        photographing = nil
         metering?.cancel()
         metering = nil
         meter = LightMeter()
@@ -641,42 +758,60 @@ final class Spotter {
     func stop() -> Task<Void, Never>? {
         work?.cancel()
         ahead?.cancel()
+        pointing?.cancel()
         close()
         return sending
     }
 
     private func forgetTable() {
+        photographing?.cancel()
         seen = nil
         pickups = []
         memory.forget()
         progress = Progress(total: needs.count)
-        lights.removeAll { $0.state != .taken }
-        if wanted != nil { phase = .looking }
+        isPhotoSettled = false
+        for q in quests {
+            q.lights.removeAll { $0.state != .taken }
+            q.phase = .looking
+        }
     }
 
     // MARK: What is known
 
-    /// How many are still to be found.
-    private var left: Int { (wanted?.count ?? 0) - takenCount }
-
     private func places(of part: Int) -> [Place] { (camera.glance ?? seen?.glance).map { memory.places(of: part, now: $0) } ?? [] }
 
-    private var sureCount: Int { wanted.map { places(of: $0.element.id).count(where: \.isSure) } ?? 0 }
+    private func sureCount(_ q: Quest) -> Int { q.element.map { places(of: $0.id).count(where: \.isSure) } ?? 0 }
 
     private func count() {
         guard let now = camera.glance ?? seen?.glance else { return }
         progress.found = memory.count(of: needs.map(\.element), now: now)
     }
 
-    /// Lights up the places of the picked piece that are known.
-    private func show() {
-        guard let wanted else { lights = []; return }
-        let new: [Light] = left <= 0 ? [] : places(of: wanted.element.id).worthShowing.map { p in
-            let same = lights.first { $0.state != .taken && simd_distance($0.middle, p.middle) < 0.02 }
+    /// Shows what has been learnt in the meantime.
+    private func refresh() {
+        count()
+        if let quest, quest.phase == .done { show(quest) }
+    }
+
+    /// Lights up the places of a piece that are known. If it may be one of several parts, nothing is certain.
+    private func show(_ q: Quest) {
+        var all: [Place] = []
+        if q.left > 0 {
+            for e in q.elements {
+                for p in places(of: e.id).worthShowing where !all.contains(where: { simd_distance($0.middle, p.middle) < 0.012 }) {
+                    all.append(q.element != nil ? p : Place(isSure: false, outline: p.outline, middle: p.middle, match: p.match, chance: p.chance, rivals: p.rivals, wasSure: p.wasSure))
+                }
+            }
+        }
+        // Where something is just being covered or taken, following the table tells what becomes of the light.
+        let changes = seen.flatMap { s in camera.glance?.changes(since: s.glance) } ?? []
+        let kept = q.lights.filter { l in l.state == .taken || !changes.isEmpty && changes.isOther(within: l.outline) && !all.contains { simd_distance($0.middle, l.middle) < 0.02 } }
+        let new = kept + all.map { p in
+            let same = q.lights.first { $0.state != .taken && simd_distance($0.middle, p.middle) < 0.02 }
             if same == nil { lastLight += 1 }
             return Light(id: same?.id ?? lastLight, place: p)
         }
-        lights = lights.filter { $0.state == .taken } + new
+        if new != q.lights { q.lights = new }
     }
 
     // MARK: What the user says about it
@@ -688,16 +823,16 @@ final class Spotter {
 
     /// The user double-clicked in the live picture: a light to say that it is right, or else the piece that was missed.
     func report(at place: SIMD2<Float>) {
-        guard let wanted, let s = seen, [.done, .looking, .flashing].contains(phase) else { return }
+        guard let picked, let part = picked.element?.id, let s = seen, [.done, .looking, .flashing].contains(phase) else { return }
         if let light = light(at: place) { return confirm(light, s) }
         record(.missed, at: place, wasSure: nil, s)
         // Until its outline is known, and if it cannot be told, a circle has to do.
         let ring = (0..<24).map { place + 0.016 * SIMD2(cos(Float($0) * .pi / 12), sin(Float($0) * .pi / 12) * Float(camera.proportion)) }
         let answer = tell(.missed, isThere: true, Place(isSure: true, outline: ring, middle: place, wasSure: nil))
         Task {
-            guard let finder = await finder?.value, let v = s.views.first, let f = await Self.find(wanted.element.id, at: place * v.size, in: v.look, finder), f.score > Self.leastFit else { return }
+            guard let finder = await finder?.value, let v = s.views.first(where: { !s.glance.changes(since: $0.glance).isOther(within: ring) }), let f = await Self.find(part, at: place * v.size, in: v.look, finder), f.score > Self.leastFit else { return }
             memory.correct(answer, to: Place(isSure: true, outline: f.outline.map { $0 / v.size }, middle: f.middle / v.size, wasSure: nil))
-            show()
+            show(picked)
         }
     }
 
@@ -706,7 +841,7 @@ final class Spotter {
 
     private func confirm(_ light: Light, _ s: Seen) {
         // Once is enough.
-        guard let wanted, !memory.isConfirmed(light.place, of: wanted.element.id) else { return }
+        guard let part = picked?.element?.id, !memory.isConfirmed(light.place, of: part) else { return }
         record(.right, light, s)
         _ = tell(.right, isThere: true, light.place)
     }
@@ -720,15 +855,15 @@ final class Spotter {
 
     /// Remembers what the user said, shows it, and offers to take it back.
     private func tell(_ kind: Report.Kind, isThere: Bool, _ place: Place) -> Int {
-        guard let wanted, let now = camera.glance ?? seen?.glance else { return 0 }
+        guard let picked, let part = picked.element?.id, let now = camera.glance ?? seen?.glance else { return 0 }
         let sure = Place(isSure: true, outline: place.outline, middle: place.middle, wasSure: place.wasSure)
-        let answer = memory.tell(sure, of: wanted.element.id, isThere: isThere, now: now), new = Note(kind: kind, place: place.middle, answer: answer)
+        let answer = memory.tell(sure, of: part, isThere: isThere, now: now), new = Note(kind: kind, place: place.middle, answer: answer)
         note = new
         Task {
             try? await Task.sleep(for: .seconds(6))
             if note == new { note = nil }
         }
-        show()
+        show(picked)
         return answer
     }
 
@@ -738,24 +873,24 @@ final class Spotter {
         memory.takeBack(note.answer)
         record(.withdrawn, at: note.place, wasSure: nil, s)
         self.note = nil
-        show()
+        if let picked { show(picked) }
     }
 
     /// The piece that was just picked up is not the right one after all.
     func rejectTaken() {
-        guard let i = lights.lastIndex(where: { $0.state == .taken }), let s = beforeTaking ?? seen else { return }
-        pickups.removeAll { $0.light.id == lights[i].id }
-        record(.wrong, lights[i], s)
-        lights.remove(at: i)
-        takenCount -= 1
-        show()
+        guard let picked, let i = picked.lights.lastIndex(where: { $0.state == .taken }), let s = beforeTaking ?? seen else { return }
+        pickups.removeAll { $0.light.id == picked.lights[i].id }
+        record(.wrong, picked.lights[i], s)
+        picked.lights.remove(at: i)
+        picked.takenCount -= 1
+        show(picked)
         wake()
     }
 
     private func record(_ kind: Report.Kind, _ light: Light, _ s: Seen) { record(kind, at: light.middle, wasSure: light.place.wasSure, s) }
 
     private func record(_ kind: Report.Kind, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) {
-        guard let (new, photos) = report(kind, at: place, wasSure: wasSure, s) else { return }
+        guard let picked, let (new, photos) = report(kind, of: picked, at: place, wasSure: wasSure, s) else { return }
         var report = new
         if kind != .withdrawn { report.clip = keepClip() }
         send(report, photos)
@@ -775,20 +910,25 @@ final class Spotter {
         }
     }
 
-    /// What there is to say about a place of the picked piece, and the pictures of that moment.
-    private func report(_ kind: Report.Kind, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) -> (Report, photos: [String: Photo])? {
-        guard let wanted, let size = s.views.first?.size else { return nil }
+    /// What there is to say about a place of a piece, and the pictures of that moment.
+    private func report(_ kind: Report.Kind, of q: Quest, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) -> (Report, photos: [String: Photo])? {
+        guard let element = q.element, let size = s.views.first?.size else { return nil }
         let at = place * size, camera = s.views.first?.look.scene.camera
-        let report = Report(kind: kind, element: wanted.element.number, name: wanted.element.name, step: wanted.step, x: Int(at.x), y: Int(at.y), wasSure: wasSure,
+        let report = Report(kind: kind, element: element.number, name: element.name, step: q.step, x: Int(at.x), y: Int(at.y), wasSure: wasSure, wasPicked: q.isPicked,
                             pictures: Storage.name(at: s.time),
                             camera: camera.map { [$0.distance, $0.up.x, $0.up.y, $0.up.z] })
-        return (report, Dictionary(s.views.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a })
+        // An older photo no longer shows everything as it is now.
+        return (report, Dictionary(s.views.filter { !s.glance.changes(since: $0.glance).contains(true) }.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a })
     }
 
     // MARK: Away from the main thread
 
     @concurrent private static func finder(_ kit: [(Int, String, Int)]) async -> Finder? { ProjectFolder.library().map { Finder(kit: kit, library: $0) } }
-    @concurrent private static func find(_ errand: TableMemory.Errand, in look: Look, enough: Int, _ finder: Finder) async -> [Finder.Find] { finder.find(errand.part, in: look, near: errand.cells, enough: enough) }
+    /// Nothing if it was not wanted any more before it came to its end.
+    @concurrent private static func find(_ errand: TableMemory.Errand, in look: Look, _ finder: Finder) async -> [Finder.Find]? {
+        let found = finder.find(errand.part, in: look, near: errand.cells)
+        return Task.isCancelled ? nil : found
+    }
     @concurrent private static func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look, _ finder: Finder) async -> Finder.Find? { finder.find(id, at: pixel, in: look) }
     @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil, light: TableLight) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room, light: light) }
     @concurrent private static func light(in flash: Photo, _ finder: Finder) async -> TableLight { finder.light(in: flash, isFlash: true) }

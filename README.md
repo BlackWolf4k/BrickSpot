@@ -1,6 +1,6 @@
 # BrickSpot
 
-Shows a LEGO building manual next to the live picture of an iPhone above your bricks. Click a piece that a step needs, and it lights up among the loose bricks on the table.
+Shows a LEGO building manual next to the live picture of an iPhone above your bricks. Point at a piece that a step needs, and it lights up among the loose bricks on the table.
 
 Everything runs on this Mac, without internet and without an AI service.
 
@@ -25,11 +25,12 @@ If the picture stands still, the iPhone has paused its camera, for example becau
 
 ## Use
 
-The left half shows one page of the manual, the right half the live picture. As soon as a page is open, BrickSpot looks for everything its steps need, so most pieces light up at once when you click them.
+The left half shows one page of the manual, the right half the live picture. As soon as a page is open, BrickSpot looks for everything its steps need, without lighting anything up. Rest the pointer on a piece in the manual, and all its matches light up in the live picture for as long as you stay there. Click the piece to keep them lit.
 
 | To | Do this |
 |---|---|
-| look for a piece | click it in a drawing, a parts box or the parts list |
+| see where a piece lies | point at it in a drawing, a parts box or the parts list |
+| keep it lit | click it |
 | say which part a piece in the manual is | right-click it |
 | put a piece away | Esc, a click on an empty spot, or turn the page |
 | say that a light is right | take the piece, or double-click the light* |
@@ -48,7 +49,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 
 \* While Calibrate is on, see "Settings".
 
-**In the drawings, only the pieces from the step's parts box can be clicked**, and never more of a part than the box says. If the app is not sure which one it is, it asks, and offers only parts from that box. Your answer counts for every drawing that shows the piece.
+**In the drawings, only the pieces from the step's parts box can be pointed at and clicked**, and never more of a part than the box says. If the drawing does not tell which one it is, the matches of all it may be light up, dashed, and a click asks you. It offers only parts from that box. Your answer counts for every drawing that shows the piece.
 
 **A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same.
 
@@ -66,7 +67,8 @@ The left half shows one page of the manual, the right half the live picture. As 
 3. **The edges.** The search takes a single frame, evens out the light and finds all edges. Then it lays the exact outline of the part on them: every side it can lie on, in every direction. The shape comes from the LDraw parts library. This is the bulk of the work, and the graphics processor does it.
 4. **The colours.** For every place that is left, it compares the pixels inside the outline with the colour of the part, and those outside with the table and with other colours. This does not depend on closed edges, because the edge between two touching bricks of the same colour is often invisible.
 5. **Look-alikes.** Similar parts of the set are laid over the same place. Only if none of them fits about as well is the light a solid one.
-6. **The flash.** It is only used after a click, if room light does not show enough certain places. The photo with flash and the live picture are then judged together.
+6. **Clear pieces.** The table and the edges underneath shine through them, so they are judged with weights of their own. If a larger clear part of the set fits there too, the smaller one is probably just a corner of it.
+7. **The flash.** It is only used if room light does not show as many certain places as the open page needs. The photo and the live picture are then judged together. One photo serves all pages and clicks until 2 % of the picture has changed, which is about seven plates 2 × 3. Until then, only the spots where something was taken or moved are judged by the live picture alone.
 
 What was found is remembered until something changes at that spot. The app glances at the live picture six times a second, shrunk to 64 × 48 points, to notice that. After ten minutes without any change, the camera rests.
 
@@ -123,9 +125,10 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 ## What to expect
 
 - **Manual:** only the building pages are analysed (10 to 201 in set 10367). Covers, advertising and explanations are just shown. Of the 1,170 pieces in the parts boxes, 1,081 (92 %) can be clicked in a drawing. The rest can be clicked in the box itself. A third of them are clear orange pieces, which are hard to tell from what shines through them.
-- **Camera:** tested on four tables with 394 labelled pieces. For 148 of the 172 kinds of part on them, the first light is right. Of the solid lights, 252 of 254 are right, of the dashed ones 37 of 49. These tables also served to tune the search. On a fifth one, which it had never seen, 57 of 101 labelled pieces got a solid light and 8 a dashed one, and 5 lights were on something else. Almost half of those that stayed dark were clear orange, and many others lay half under other pieces.
-- **Flash:** 98 of those 172 kinds needed it. For the others, the live picture is enough.
-- **Time:** on an M2, an open page is searched in 1 to 2 seconds. After that, its pieces light up at once. A piece that has not been searched for yet takes about a quarter of a second, or 1 to 2 seconds with flash.
+- **Camera:** tested on four tables with 407 labelled pieces of 172 kinds. If all pieces of a kind are lit up, 327 of the 407 (80 %) get a light. Of the solid lights, 302 of 305 are right, of the dashed ones 25 of 28. For 147 of the 172 kinds, the first light is right. These tables also served to tune the search.
+- **Other tables:** on a fifth table, 69 of 101 labelled pieces got a solid light and 7 a dashed one, and 2 lights were on something else. The search has only learned from the clear pieces there. On a sixth one, from which it has learned nothing, 16 of 21 clear orange pieces got a solid light, and one dashed light was on something else. Many of the pieces that stay dark lie on a narrow side or half under other pieces.
+- **Flash:** 99 of those 172 kinds needed it. For the others, the live picture is enough.
+- **Time:** on an M2, everything the open page needs is found after about 3 seconds, or 4 to 5 if it takes a photo with flash. The next pages take up to 2 seconds, because much is known by then. After that, a piece lights up about 0.1 seconds after the pointer has come to rest on it.
 - **Look-alikes:** some parts look the same from above, for example a plate 1 × 2 and a tile 1 × 2 that lie upside down. They get a dashed light, or none.
 - **Missing shapes:** the library has none for the two black wings (6483067) and the sword (6295400), so these cannot be lit up. The orange cable (6553759) is found by its colour and length.
 - Page 9 (the minifigure) has no numbered steps, so its drawings cannot be clicked. Its parts are in the parts list on pages 204 to 206.

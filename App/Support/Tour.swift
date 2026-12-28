@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import ManualKit
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -19,7 +20,7 @@ enum Tour {
         // Apps nobody sees are slowed down otherwise.
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Checking the interface")
         defer { ProcessInfo.processInfo.endActivity(activity) }
-        var pointer = CGPoint.zero
+        var pointer = CGPoint.zero, hovered: Set<PiecePointer.Hit> = []
         try? await Task.sleep(for: .seconds(0.6))
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return print("tour: no window") }
 
@@ -65,6 +66,29 @@ enum Tour {
             case "point":
                 pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5))
                 send(.mouseMoved)
+            // `hover 4211043` moves the pointer to that part in the parts box, `hover open 3` to a drawn piece that may be one of three parts, `hover
+            // next` to another piece of a drawing each time, `hover box` to another one in the parts boxes, and `hover nothing` off the page
+            case "hover":
+                guard let canvas = canvas(in: window.contentView), let elements = model.reader?.pointer?.index.elements else { break }
+                if words.count < 2 || words[1] == "nothing" { canvas.mouseExited(with: NSEvent()); break }
+                let place = canvas.place { hit in
+                    switch words[1] {
+                    case "open": !hit.isCertain && model.reader?.element(of: hit) == nil && (words.count < 3 || hit.candidates.count == Int(words[2]))
+                    case "next": hit.identity != nil && hit.isCertain && hovered.insert(hit).inserted
+                    case "box": hit.identity == nil && hovered.insert(hit).inserted
+                    default: hit.identity == nil && elements[hit.candidates[0]].number == words[1]
+                    }
+                }
+                guard let place else { print("tour: nothing to hover for \(words[1])"); break }
+                let p = canvas.convert(place, to: nil)
+                pointer = CGPoint(x: p.x / window.frame.width, y: 1 - p.y / window.frame.height)
+                send(.mouseMoved)
+            // How long it takes until something is lit, or the search is over
+            case "lit":
+                let start = ContinuousClock.now, before = model.spotter.lights.map(\.id)
+                func isThere() -> Bool { !model.spotter.lights.isEmpty && model.spotter.lights.map(\.id) != before }
+                while !isThere(), start.duration(to: .now) < .seconds(number(1, or: 3)) { try? await Task.sleep(for: .milliseconds(2)) }
+                print("settled: lit", model.spotter.lights.count, model.spotter.phase, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "click":
                 send(.leftMouseDown)
                 send(.leftMouseUp)
@@ -99,7 +123,7 @@ enum Tour {
                 print("settled: page", model.reader?.page ?? 0, model.spotter.progress, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "tell":
                 let s = model.spotter
-                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "light", s.shining, "known", s.isKnown, "taken", s.takenCount, "reports", s.reported, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
+                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, "pointed", model.pointed.map(\.element.number), s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "light", s.shining, "known", s.isKnown, "taken", s.takenCount, "reports", s.reported, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
             case "rate":
                 guard let camera = model.spotter.camera.feed as? LiveCamera else { break }
                 func work() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
@@ -114,6 +138,11 @@ enum Tour {
             case "rotate": model.spotter.camera.turnPicture()
             case "again": model.spotter.lookAgain()
             case "flash": model.spotter.usesFlash = number(1, or: 1) > 0
+            // Until so many photos with flash have been taken, or the last of them is about to be
+            case "flashed":
+                let start = ContinuousClock.now
+                while model.spotter.flashCount < Int(number(1, or: 1)), start.duration(to: .now) < .seconds(20) { try? await Task.sleep(for: .milliseconds(5)) }
+                print("settled: flash", model.spotter.flashCount, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             // The settings window, as with ⌘, ; `calibrate 0` and `capture 1280 720 30` change what is in it
             case "settings":
                 if let menu = NSApp.mainMenu?.items.first?.submenu, let i = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) { menu.performActionForItem(at: i) } else { print("tour: no settings in the menu") }

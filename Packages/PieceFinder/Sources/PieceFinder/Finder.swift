@@ -230,29 +230,32 @@ public final class Finder: Sendable {
     // MARK: Search
 
     /// The places where a part lies or may lie, best first. If `cells` of a `Glance` at the photo are given, only pieces that touch them matter.
-    /// It ends early when `enough` places are sure, because most of the time goes into comparing each place with everything else that may lie
-    /// there, and at once when its task is cancelled; what it returns then means nothing.
-    public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil, enough: Int = .max) -> [Find] {
+    /// It ends early when its task is cancelled; what it returns then means nothing.
+    public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil) -> [Find] {
         guard let k = parts.firstIndex(where: { $0.id == id }) else { return [] }
         guard parts[k].shape != nil else { return parts[k].isFlexible ? cables(k, in: look) : [] }
-        var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = [], sure = 0
         let quantity = parts[k].quantity, limit = sureChance(parts[k].color, look.source), least = min(limit, Rules.fair)
-        for s in sightings(k, in: look, near: cells).prefix(quantity + 6) {
-            // The best ones come first. What hardly matches would not be shown, whatever else may lie there.
-            if Task.isCancelled || sure >= enough || s.score < 0 { break }
-            let s = polished(s, in: look)
-            guard Self.match(s.score) > least else { continue }
-            var rivals = rivals(of: s, .along, in: look) + larger(than: s, in: look)
-            guard Self.chance(s, rivals) > Rules.doubtful.alone else { continue }
-            rivals = (rivals + self.rivals(of: s, .askew, in: look)).sorted { $0.score > $1.score }
-            let chance = Self.chance(s, rivals)
-            if chance > Rules.doubtful.alone { out.append((s, chance, rivals)) }
-            if chance > limit { sure += 1 }
+        // What hardly matches would not be shown, whatever else may lie there.
+        let all = Array(sightings(k, in: look, near: cells).prefix(quantity + 6).prefix { $0.score >= 0 })
+        // Most of the time goes into comparing each place with everything else that may lie there. A few at once keep all cores busy.
+        var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = []
+        for i in stride(from: 0, to: all.count, by: Self.atOnce) where !Task.isCancelled {
+            out += Parallel.map(min(Self.atOnce, all.count - i)) { j in
+                let s = polished(all[i + j], in: look)
+                guard Self.match(s.score) > least else { return nil }
+                var rivals = rivals(of: s, .along, in: look) + larger(than: s, in: look)
+                guard Self.chance(s, rivals) > Rules.doubtful.alone else { return nil }
+                rivals = (rivals + self.rivals(of: s, .askew, in: look)).sorted { $0.score > $1.score }
+                let chance = Self.chance(s, rivals)
+                return chance > Rules.doubtful.alone ? (s, chance, rivals) : nil
+            }.compactMap { $0 }
         }
         return out.sorted { $0.chance > $1.chance }.prefix(quantity + 2).enumerated().map { i, o in
             find(o.sighting, id: i, o.chance > limit ? .sure : .maybe, o.rivals.prefix(4).filter { $0.score > o.sighting.score - 0.8 }.map { parts[$0.part].id }, in: look, chance: o.chance)
         }
     }
+
+    private static let atOnce = 4
 
     /// How closely the photo matches a part, whatever else may look the same.
     private static func match(_ score: Float) -> Float { 1 / (1 + exp(-score)) }

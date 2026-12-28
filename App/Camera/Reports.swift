@@ -22,6 +22,8 @@ nonisolated struct Report: Codable, Sendable {
     let x: Int, y: Int
     /// Whether the search was sure of a light; nothing if it had not lit up the place itself.
     var wasSure: Bool?
+    /// Whether the piece had been clicked in the manual. Otherwise the pointer just rested on it, and it may have been taken for another reason.
+    var wasPicked: Bool?
     /// The pictures of that moment are called `<pictures>_live.jpg` and, if the flash was used, `<pictures>_flash.jpg`.
     var pictures: String?
     /// What happened before and after it, among the recordings.
