@@ -51,8 +51,8 @@ private struct Plan {
     }
 }
 
-/// The live picture with the lights on it. Double-clicks tell the search how it did: on a light that it is right, and on any other piece that it
-/// was missed. A light that is wrong has a menu to say so.
+/// The live picture with the lights on it. While calibrating, double-clicks tell the search how it did: on a light that it is right, and on any
+/// other piece that it was missed. A light that is wrong has a menu to say so.
 private struct TablePicture: View {
     let spotter: Spotter
 
@@ -65,9 +65,11 @@ private struct TablePicture: View {
                 if let feed = camera.feed {
                     LivePreview(layer: feed.layer, turns: camera.turns)
                     LightsView(lights: spotter.lights, picture: turned, isSearching: camera.state == .live && spotter.phase.isSearching)
-                    ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
-                        guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
-                        return [ClickCatcher.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, ClickCatcher.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
+                    if spotter.isCalibrating {
+                        ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
+                            guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
+                            return [ClickCatcher.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, ClickCatcher.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
+                        }
                     }
                 }
                 CameraNotice(spotter: spotter)

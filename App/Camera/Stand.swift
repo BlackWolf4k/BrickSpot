@@ -9,9 +9,10 @@ struct Stand {
     /// Checked since the camera was switched on, and since the last photo.
     var isFresh = false
 
-    init(source: String) {
+    /// What is known only holds for live pictures of the same size.
+    init(source: String, size: PictureSize) {
         self.source = source
-        if let v: [Double] = Settings.value("Stand \(source)"), v.count == 7 {
+        if let v: [Double] = Settings.value("Stand \(source)"), v.count == 7, v[1] * 2 == Double(size.width), v[2] * 2 == Double(size.height) {
             let f = v.map(Float.init)
             camera = TableCamera(focal: f[0], center: SIMD2(f[1], f[2]), up: SIMD3(f[3], f[4], f[5]), distance: f[6])
         }

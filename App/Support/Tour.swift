@@ -114,6 +114,13 @@ enum Tour {
             case "rotate": model.spotter.camera.turnPicture()
             case "again": model.spotter.lookAgain()
             case "flash": model.spotter.usesFlash = number(1, or: 1) > 0
+            // The settings window, as with ⌘, ; `calibrate 0` and `capture 1280 720 30` change what is in it
+            case "settings":
+                if let menu = NSApp.mainMenu?.items.first?.submenu, let i = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) { menu.performActionForItem(at: i) } else { print("tour: no settings in the menu") }
+                try? await Task.sleep(for: .seconds(0.8))
+                for w in NSApp.windows where w.isVisible && w != window { print("tell: window", w.title, w.frame.size) }
+            case "calibrate": model.spotter.isCalibrating = number(1, or: 1) > 0
+            case "capture": model.spotter.capture = Capture(size: PictureSize(width: Int(number(1, or: 1920)), height: Int(number(2, or: 1440))), framesPerSecond: number(3, or: 24))
             // `take 0`: the first lit piece disappears; `arm`: somebody reaches in; `sample 0` brings everything back
             case "take":
                 let lit = model.spotter.lights.filter { $0.state != .taken }, k = Int(number(1, or: 0))
@@ -207,7 +214,7 @@ enum Tour {
             try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
             return
         }
-        guard let content = try? await SCShareableContent.currentProcess, let main = visible.first(where: \.canBecomeMain) else { return print("tour: nothing to photograph") }
+        guard let content = try? await SCShareableContent.currentProcess, let main = visible.filter(\.canBecomeMain).max(by: { $0.frame.width < $1.frame.width }) else { return print("tour: nothing to photograph") }
         // One by one, because the screen may be showing something else entirely.
         let windows = visible.sorted { a, b in a == main && b != main }.compactMap { v in content.windows.first { $0.windowID == CGWindowID(v.windowNumber) } }
         let whole = windows.reduce(CGRect.null) { $0.union($1.frame) }, scale = main.backingScaleFactor

@@ -20,6 +20,7 @@ struct BrickSpotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 660)
         .commands { ManualCommands(model: model) }
+        SwiftUI.Settings { SettingsView(spotter: model.spotter) }
     }
 }
 

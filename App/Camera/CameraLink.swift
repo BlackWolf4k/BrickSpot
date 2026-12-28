@@ -24,9 +24,18 @@ final class CameraLink {
     private(set) var turns = 0
     /// How it stands above the table.
     @ObservationIgnored var stand: Stand?
+    /// What the user wants of the live picture; it counts from the next time the camera is switched on.
+    var capture = Capture(Settings.value(captureKey) ?? []) { didSet { Settings.set(capture.numbers, for: Self.captureKey) } }
+    private static let captureKey = "Capture"
     /// Id of the source that `feed` belongs to.
     @ObservationIgnored private var opened: String?
     @ObservationIgnored private var isAwake = false
+
+    /// The camera that the user has chosen, if it is there.
+    var device: AVCaptureDevice? { sources.chosen.flatMap(sources.device) }
+
+    /// When to look at the live picture.
+    var rhythm: Rhythm { Rhythm(framesPerSecond: feed?.framesPerSecond ?? capture.framesPerSecond) }
 
     /// What the live picture shows right now, in short.
     var glance: Glance? { feed?.frame.flatMap(Glance.init) }
@@ -49,11 +58,11 @@ final class CameraLink {
             if source.kind == .samples { feed = SampleFeed() } else {
                 guard await AVCaptureDevice.requestAccess(for: .video) else { state = .refused; return nil }
                 guard !Task.isCancelled else { return nil }
-                feed = sources.device(for: source).flatMap { try? LiveCamera(device: $0) }
+                feed = sources.device(for: source).flatMap { try? LiveCamera(device: $0, capture: capture) }
             }
             opened = source.id
             turns = Settings.value("Turns \(source.id)") ?? 0
-            stand = Stand(source: source.id)
+            stand = nil
             sampleNumber = 0
         }
         guard let feed else { state = .missing; return nil }
@@ -66,7 +75,9 @@ final class CameraLink {
         for _ in 0..<150 where feed.frame == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
         guard !Task.isCancelled else { return nil }
         guard let frame = feed.frame else { close(for: .missing); return nil }
-        proportion = CGFloat(CVPixelBufferGetWidth(frame)) / CGFloat(CVPixelBufferGetHeight(frame))
+        let size = PictureSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))
+        proportion = CGFloat(size.width) / CGFloat(size.height)
+        if stand == nil, let opened { stand = Stand(source: opened, size: size) }
         state = .live
         return feed
     }
@@ -82,14 +93,15 @@ final class CameraLink {
 
     /// Waits until nothing moves in the live picture, but not forever.
     func calm() async -> Glance? {
-        var last = glance, still = 0
-        for _ in 0..<40 {
-            try? await Task.sleep(for: .milliseconds(80))
+        // Compared with the first glance since it was still, so that nothing that changes slowly goes unnoticed.
+        var first = glance, last = first, still = 0
+        let end = ContinuousClock.now + .seconds(3.3)
+        while still < 3, .now < end {
+            try? await Task.sleep(for: rhythm.time(of: 2))
             guard !Task.isCancelled else { return nil }
             guard let now = glance else { continue }
-            still = last.map { now.changes(since: $0).share() < 0.003 && abs(now.brightness - $0.brightness) < 0.01 } ?? false ? still + 1 : 0
+            if let first, now.changes(since: first).share() < 0.003, abs(now.brightness - first.brightness) < 0.01 { still += 1 } else { still = 0; first = now }
             last = now
-            if still >= 3 { break }
         }
         return last
     }
@@ -120,4 +132,15 @@ final class CameraLink {
         samples.show(samples.position + step)
         sampleNumber = samples.position
     }
+}
+
+extension Capture {
+    /// As it is remembered between launches.
+    fileprivate init(_ numbers: [Double]) {
+        guard numbers.count == 3, numbers.allSatisfy({ $0 >= 1 }) else { return }
+        size = PictureSize(width: Int(numbers[0]), height: Int(numbers[1]))
+        framesPerSecond = numbers[2]
+    }
+
+    fileprivate var numbers: [Double] { [Double(size.width), Double(size.height), framesPerSecond] }
 }

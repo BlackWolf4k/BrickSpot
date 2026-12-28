@@ -7,6 +7,7 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
     struct Still: Sendable { let file: Data, width: Int, height: Int }
 
     let device: AVCaptureDevice
+    private let wanted: Capture
     /// Shows the live picture. It belongs to the camera, because a session must not be changed while it starts.
     let preview: AVCaptureVideoPreviewLayer
     private let session = AVCaptureSession()
@@ -22,8 +23,9 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
     private(set) var frameCount = 0
     #endif
 
-    init(device: AVCaptureDevice) throws {
+    init(device: AVCaptureDevice, capture: Capture = Capture()) throws {
         self.device = device
+        wanted = capture
         preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspect
         preview.backgroundColor = CGColor(gray: 0.07, alpha: 1)
@@ -52,15 +54,18 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
 
     var hasFlash: Bool { photos.supportedFlashModes.contains(.on) }
 
+    var framesPerSecond: Double {
+        let pause = device.activeVideoMinFrameDuration.seconds
+        return pause > 0 ? 1 / pause : wanted.framesPerSecond
+    }
+
     func start() async {
         await withCheckedContinuation { done in
             queue.async { [self] in
                 // The lock keeps the session from going back to a smaller picture.
-                if let best = bestFormat, (try? device.lockForConfiguration()) != nil {
+                if let best = device.format(for: wanted), (try? device.lockForConfiguration()) != nil {
                     device.activeFormat = best
-                    if best.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Capture.framesPerSecond && $0.maxFrameRate >= Capture.framesPerSecond }) {
-                        device.activeVideoMinFrameDuration = CMTime(seconds: 1 / Capture.framesPerSecond, preferredTimescale: 60_000)
-                    }
+                    if best.takes(wanted.framesPerSecond) { device.activeVideoMinFrameDuration = CMTime(seconds: 1 / wanted.framesPerSecond, preferredTimescale: 60_000) }
                     session.startRunning()
                     device.unlockForConfiguration()
                 } else { session.startRunning() }
@@ -68,17 +73,6 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
                 done.resume()
             }
         }
-    }
-
-    /// The largest picture within the limits of `Capture`, or the smallest one if all are larger; at the lowest frame rate that is enough.
-    private var bestFormat: AVCaptureDevice.Format? {
-        func size(_ f: AVCaptureDevice.Format) -> (Int, Int) { let s = f.formatDescription.dimensions; return (Int(s.width), Int(s.height)) }
-        func rate(_ f: AVCaptureDevice.Format) -> Double { f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0 }
-        let all = device.formats.sorted { a, b in
-            let (aw, ah) = size(a), (bw, bh) = size(b), n = Capture.framesPerSecond
-            return aw * ah != bw * bh ? aw * ah < bw * bh : (rate(a) >= n ? -rate(a) : -.infinity, rate(a)) < (rate(b) >= n ? -rate(b) : -.infinity, rate(b))
-        }
-        return all.last { size($0).0 <= Capture.width && size($0).1 <= Capture.height } ?? all.first
     }
 
     func stop() { queue.async { [self] in session.stopRunning(); film?.end(); film = nil } }
@@ -130,4 +124,25 @@ nonisolated extension LiveCamera: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor settings: AVCaptureResolvedPhotoSettings, error: (any Error)?) {
         lock.withLock { waiting.removeValue(forKey: settings.uniqueID) }?.resume(returning: nil)
     }
+}
+
+nonisolated extension AVCaptureDevice {
+    /// The largest picture within the limits, or the smallest one if all are larger; with the format that takes just enough frames.
+    func format(for wanted: Capture) -> Format? {
+        let sizes = pictureSizes, size = sizes.first { $0.width <= wanted.size.width && $0.height <= wanted.size.height } ?? sizes.last
+        let all = formats.filter { $0.size == size }.sorted { $0.mostFrames < $1.mostFrames }
+        return all.first { $0.takes(wanted.framesPerSecond) } ?? all.last
+    }
+
+    /// The sizes that its live picture can have, the largest first.
+    var pictureSizes: [PictureSize] { Set(formats.map(\.size)).sorted { ($0.width * $0.height, $0.width) > ($1.width * $1.height, $1.width) } }
+
+    /// Whether it can take so many frames a second with a picture of that size.
+    func takes(_ framesPerSecond: Double, at size: PictureSize) -> Bool { formats.contains { $0.size == size && $0.takes(framesPerSecond) } }
+}
+
+nonisolated extension AVCaptureDevice.Format {
+    var size: PictureSize { let s = formatDescription.dimensions; return PictureSize(width: Int(s.width), height: Int(s.height)) }
+    fileprivate var mostFrames: Double { videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0 }
+    fileprivate func takes(_ framesPerSecond: Double) -> Bool { videoSupportedFrameRateRanges.contains { $0.minFrameRate <= framesPerSecond && $0.maxFrameRate >= framesPerSecond } }
 }

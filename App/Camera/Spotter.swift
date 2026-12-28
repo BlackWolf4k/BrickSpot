@@ -75,6 +75,23 @@ final class Spotter {
         didSet { Settings.set(usesFlash, for: "Flash"); restart() }
     }
 
+    /// Whether the user tells the search how it does, by clicking into the live picture. What is picked up counts in any case.
+    var isCalibrating = Settings.value("Calibrate") ?? true {
+        didSet { Settings.set(isCalibrating, for: "Calibrate") }
+    }
+
+    /// The size of the live picture and its frame rate. A change switches the camera off and on again.
+    var capture: Capture {
+        get { camera.capture }
+        set {
+            guard newValue != camera.capture else { return }
+            camera.capture = newValue
+            guard camera.feed is LiveCamera else { return }
+            close()
+            wake()
+        }
+    }
+
     @ObservationIgnored private var wanted: (element: ManualIndex.Element, step: Int?, count: Int)?
     /// What the open page needs.
     @ObservationIgnored private var needs: [ManualIndex.Need] = []
@@ -421,7 +438,7 @@ final class Spotter {
     /// Keeps measuring how the light falls on the table for as long as the camera is on.
     private func followLight(_ feed: any TableFeed, _ finder: Finder) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: Capture.lightPause)
+            try? await Task.sleep(for: camera.rhythm.time(of: Rhythm.light))
             // An arm has colours of its own, and in the dark or while the camera rests there is nothing to measure.
             guard !Task.isCancelled, let s = seen, !s.views.isEmpty, phase != .paused, let frame = feed.frame, let now = Glance(frame), !now.changes(since: s.glance).reachesIn else { continue }
             let new = await Self.measured(meter, frame, finder)
@@ -444,27 +461,29 @@ final class Spotter {
     /// no hand is in the way of a photo, which is when it returns true.
     private func follow(untilCalm: Bool = false) async -> Bool {
         guard let s = seen else { return false }
+        let rhythm = camera.rhythm, long = rhythm.glances(in: .seconds(6))
         var before = s.glance, calm = 0, missed = 0
         while !Task.isCancelled {
-            try? await Task.sleep(for: Capture.glancePause)
+            try? await Task.sleep(for: rhythm.time(of: Rhythm.glance))
             guard !Task.isCancelled else { return false }
             if let stand = camera.stand?.camera, let used = s.views.first?.look.scene.camera, stand.isNotably(differentFrom: used) { return false }
             if !untilCalm, !s.views.isEmpty, calm >= 2, meter.light.isNotably(differentFrom: lighting, by: 2) { return false }
             guard let now = camera.glance else {
                 missed += 1
-                if missed > 25 { close(for: .missing); camera.sources.open(); restart(); return false }
+                if missed > rhythm.glances(in: .seconds(4)) { close(for: .missing); camera.sources.open(); restart(); return false }
                 continue
             }
             missed = 0
             calm = now.changes(since: before).share() < 0.003 ? calm + 1 : 0
             before = now
-            let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && !changes.isAllOver && calm < 40
+            // An arm never keeps still for long.
+            let changes = now.changes(since: s.glance), hasArm = changes.reachesIn && !changes.isAllOver && calm < long
             // Whoever takes a piece does not change much else.
             updateLights(changes, isSettled: calm >= 3 && !hasArm && changes.share(outside: lights.map(\.outline)) < Self.upheaval, s)
             if untilCalm {
                 if left <= 0 { return false }
                 if calm >= 2, !hasArm { return true }
-            } else if calm >= Int(Capture.searchPause / Capture.glancePause), !hasArm, changes.share() >= Self.change || s.views.isEmpty && abs(now.brightness - s.glance.brightness) > 0.03 {
+            } else if calm >= Rhythm.search / Rhythm.glance, !hasArm, changes.share() >= Self.change || s.views.isEmpty && abs(now.brightness - s.glance.brightness) > 0.03 {
                 lastStir = .now
                 return false
             }

@@ -162,7 +162,7 @@ private struct SearchStatus: View {
         } else {
             StatusLine(.plain("eye"), "Not in sight. It may be hidden under other pieces. Spread them a little, and the search starts again.")
         }
-        if spotter.isKnown, left > 0, hasHint {
+        if spotter.isKnown, spotter.isCalibrating, left > 0, hasHint {
             Text(lit.isEmpty ? "Can you see it? Double-click it, and BrickSpot notes what it missed." : "Double-click a light if it is right, right-click it if it is wrong. Double-click any brick that was missed.")
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.45))
