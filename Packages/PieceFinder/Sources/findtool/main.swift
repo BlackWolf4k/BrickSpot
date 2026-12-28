@@ -185,7 +185,10 @@ case "reports":
                 cameras[name] = camera
                 looks[key] = look(key, camera, kit.finder)
             }
-            found += kit.finder.find(id, in: looks[key]!)
+            // As in the app: the flash judges both pictures together, and only what is worth it is shown.
+            let all = kit.finder.find(id, in: looks[key]!), shown = all.map { Place($0, in: SIMD2(1, 1)) }.worthShowing
+            found = all.filter { f in shown.contains { $0.middle == f.middle } }
+            if light == "flash" { break }
         }
         let there = found.filter { simd_distance($0.middle, SIMD2(r.x, r.y)) < 30 }, says = there.contains { $0.certainty == .sure } ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
         good += isRight ? 1 : 0
