@@ -103,7 +103,7 @@ After changing a number, run `./build-app.sh`.
 
 An iPhone 14 offers a Mac 1920 × 1440 at most, at up to 60 frames per second. That is as wide as 1080p and shows a third more of the table.
 
-BrickSpot uses one camera of the iPhone only. A Mac gets the wide-angle one as "Desk View", but then the iPhone takes both pictures through that same lens, so they show no depth.
+BrickSpot uses one camera of the iPhone only. A Mac gets the wide-angle one as "Desk View", but then the iPhone takes both pictures through that same lens, so they show no depth. Little would be gained by it: measured with one picture through each lens, half of the heights are within 1.5 mm and nine out of ten within 4 mm, which would turn fewer than 10 of 407 pieces on the labelled tables into solid lights.
 
 ## What is collected
 
@@ -150,7 +150,7 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 | `Library` | the parts library and the list of element numbers, as downloaded |
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
-| `Tools` | the script that trains the search |
+| `Tools` | the script that trains the search, and one that moves working files to the other computer |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
 - The project is a git repository on this Mac only. The app, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
@@ -159,7 +159,8 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 - Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples. See "What training and tests need".
 - `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports` compares the search with what was reported, and `findtool ../../Library judge 05` or `judge gold/<name>` says how well it does on a table.
 - Debug builds can be operated and photographed by a script, see `App/Support/Tour.swift`. Such runs collect nothing, unless they are given a storage of their own with `-storage`.
-- The hidden `.build` folders in `Packages` only speed up building and testing. They can be deleted.
+- The hidden `.build` folders in `Packages` only speed up building and testing. They take up to 1.1 GB and can be deleted.
+- `python3 Tools/stow.py <folder>` keeps this Mac free of large working files, such as test builds and measurements: it packs a folder, copies it to `claude` next to `gold` on the other computer, reads everything back and compares it. Then the folder can be deleted here. `--list` shows what is there, `--fetch` brings a part of it back.
 
 ### Train the search
 
@@ -170,6 +171,8 @@ The search counts 59 clues at every place, for example how many millimetres of t
 3. **Learn.** The numbers are adjusted in 1,500 small steps until the right candidate of each place gets the best score, or none does where nothing right was found. A clearer line can never count less than a fainter one. Tables you have saved count three times as much.
 4. **Judge.** Every table is judged with numbers that were learned from the others only.
 5. **Keep the better ones.** With `--write` the new numbers replace the present ones, but only if your saved tables come out at least as well. The numbers in use are older than the first saved tables: learning with those did not make the search better so far.
+
+On the four labelled tables, the numbers in use light up 337 of 407 pieces, with 8 wrong lights. A rating made by hand, with the limits that suit it best, finds 229 with as many wrong ones. On five tables that the numbers in use have never seen, it is 120 of 156 marked pieces with 3 wrong lights, against 78 with 5.
 
 It learns only when you start it. The app never changes these numbers while it runs; it only follows the light. `python3 Tools/learn.py --help` lists the options. It needs Python 3 with numpy.
 
