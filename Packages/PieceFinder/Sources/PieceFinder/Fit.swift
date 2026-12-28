@@ -57,7 +57,7 @@ extension SearchScene {
     }
 
     /// Slides the piece from a first guess to where its lines meet those of the photo.
-    func fit(_ shape: Shape, _ guess: Guess, evidence: [Float]) -> Fit? {
+    func fit(_ shape: Shape, _ guess: Guess, evidence: Evidence) -> Fit? {
         let pose = shape.poses[guess.pose]
         var place = overhead.place(guess.at - center), yaw = guess.angle, tilt = SIMD2<Float>.zero, rise: Float = 0
         func placement() -> Placement {
@@ -129,7 +129,7 @@ extension SearchScene {
     }
 
     /// Weighs everything the photo says about the piece being exactly there.
-    func marks(_ v: PieceView, _ evidence: [Float]) -> Fit.Marks {
+    func marks(_ v: PieceView, _ evidence: Evidence) -> Fit.Marks {
         var m = Fit.Marks(), total: Float = 0, best: Float = 0
         let millimetre = 1 / overhead.scale, w = v.width, h = v.height
         var seen: Float = 0
@@ -152,7 +152,7 @@ extension SearchScene {
             let q = SIMD2(Float(x) + 0.5, Float(y) + 0.5) + v.corner + center, i = Int(q.y) * width + Int(q.x)
             guard q.x >= 0, q.y >= 0, Int(q.x) < width, Int(q.y) < height else { continue }
             area += 1
-            color += max(-2.5, min(1, evidence[Plastic.index(table.colors[i])]))
+            color += max(-2.5, min(1, evidence[i]))
             guard lines[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }
@@ -167,10 +167,10 @@ extension SearchScene {
     }
 
     /// Finds the places where the piece fits best, one entry per place; if `cells` of a `Glance` are given, only around those.
-    func search(_ shape: Shape, evidence: [Float], colors: [UInt8], near cells: [Bool]? = nil) -> [Fit] {
+    func search(_ shape: Shape, evidence: Evidence, near cells: [Bool]? = nil) -> [Fit] {
         let tiles = cells.map { tiles(touching: $0, shape) }
         // Fewer tries are enough for large pieces, which do not hide among others.
-        let guesses = scan(shape, colors: colors, tiles: tiles, limit: min(shape.radius < 30 ? 110 : shape.radius < 45 ? 70 : 36, (tiles?.count ?? .max / 6) * 6))
+        let guesses = scan(shape, colors: evidence.map, tiles: tiles, limit: min(shape.radius < 30 ? 240 : shape.radius < 45 ? 150 : 70, (tiles?.count ?? .max / 6) * 6))
         let fits = Parallel.map(guesses.count) { fit(shape, guesses[$0], evidence: evidence) }.compactMap { $0 }.sorted { $0.marks.total > $1.marks.total }
         var out: [Fit] = []
         for f in fits where f.marks.share > 0.15 && !out.contains(where: { $0.view.overlap(f.view) > 0.35 }) { out.append(f) }

@@ -67,13 +67,20 @@ import simd
         memory.begin(now)
         try learn(&memory, [place(a), place(b, isSure: false)], of: 1)
         #expect(memory.places(of: 1, now: now) == [place(a), place(b, isSure: false)])
-        // One doubt less, and another one; what was sure stays.
+        // One doubt less, and another one; what was sure is doubtful if the flash does not show it at all.
         try learn(&memory, [place(b), place(c, isSure: false)], of: 1, isFlash: true)
-        #expect(memory.places(of: 1, now: now) == [place(b), place(a), place(c, isSure: false)])
-        // After the flash, room light only adds what it is sure of.
+        #expect(memory.places(of: 1, now: now) == [place(b), place(c, isSure: false), place(a).doubted])
+        // After the flash, room light only counts where it is sure, and only for sure where the flash saw something.
         try learn(&memory, [place(a, isSure: false), place(b, isSure: false)], of: 2, isFlash: true)
         try learn(&memory, [place(b), place(c, isSure: false)], of: 2)
         #expect(memory.places(of: 2, now: now) == [place(b), place(a, isSure: false)])
+        try learn(&memory, [place(a, isSure: false)], of: 3, isFlash: true)
+        try learn(&memory, [place(b)], of: 3)
+        #expect(memory.places(of: 3, now: now) == [place(a, isSure: false), place(b).doubted])
+        // A search that ended early has not seen everything.
+        try learn(&memory, [place(a), place(b)], of: 4)
+        memory.learn([place(c)], from: try #require(memory.errand(for: 4, isFlash: true)), isComplete: false)
+        #expect(memory.places(of: 4, now: now) == [place(c), place(a), place(b)])
     }
 
     @Test func lateFindsCountWhereNothingHasChanged() throws {

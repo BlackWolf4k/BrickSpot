@@ -35,6 +35,10 @@ struct PieceView: Sendable {
         var kind = Shape.Line.other
     }
 
+    /// Bricks are made a little smaller than their grid, so that they fit next to each other, and their edges are rounded. That much farther in
+    /// than on the drawing is where the outline shows in a photo, in millimetres.
+    static let play: Float = 0.24
+
     let width: Int, height: Int
     /// Photo position of this view's first pixel, counted from below the camera.
     let corner: SIMD2<Float>
@@ -72,7 +76,7 @@ struct PieceView: Sendable {
             guard size > 0 else { continue }
             let n = g / size
             // Slanted lines have fewer pixels for their length.
-            outline.append(Point(at: SIMD2(Float(x) + 0.5, Float(y) + 0.5) + n * 0.5 + low, normal: n, strength: 1, height: near[i], length: 1 / max(abs(n.x), abs(n.y))))
+            outline.append(Point(at: SIMD2(Float(x) + 0.5, Float(y) + 0.5) + n * (0.5 - Self.play * f / (d - near[i])) + low, normal: n, strength: 1, height: near[i], length: 1 / max(abs(n.x), abs(n.y))))
         } }
         // Turned towards the camera, because the walls are drawn from both sides.
         func normal(_ t: Int32) -> SIMD3<Float> { let n = m * shape.normals[Int(t)]; return simd_dot(n, eye) < 0 ? -n : n }

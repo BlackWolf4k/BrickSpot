@@ -38,10 +38,10 @@ enum Toy {
     enum Color: Int { case darkGrey = 72, tan = 19, darkTan = 28, black = 0
         var look: SIMD3<Float> {
             switch self {
-            case .darkGrey: SIMD3(0.27, 0.29, 0.31)
-            case .tan: SIMD3(0.98, 0.88, 0.64)
-            case .darkTan: SIMD3(0.54, 0.46, 0.31)
-            case .black: SIMD3(0.03, 0.03, 0.03)
+            case .darkGrey: SIMD3(0.28, 0.30, 0.31)
+            case .tan: SIMD3(1.01, 0.90, 0.65)
+            case .darkTan: SIMD3(0.55, 0.47, 0.34)
+            case .black: SIMD3(0.02, 0.02, 0.02)
             }
         }
     }
@@ -72,11 +72,14 @@ enum Toy {
             let pose = shape.poses.max { $0.turn.act(up).z < $1.turn.act(up).z }!
             let turn = simd_quatf(angle: p.degrees * .pi / 180, axis: up) * pose.turn, sun = simd_normalize(SIMD3<Float>(0.35, 0.5, 1.2))
             guard let v = PieceView(shape, Placement(turn: turn, at: SIMD3(p.at, pose.height)), Overhead(focal: camera.focal, distance: camera.distance)) else { continue }
-            for y in 0..<v.height { for x in 0..<v.width where v.triangles[y * v.width + x] >= 0 {
+            for y in 1..<(v.height - 1) { for x in 1..<(v.width - 1) {
+                // Real bricks are a little smaller than their drawing, by about one pixel here.
+                let k = y * v.width + x
+                guard [k, k - 1, k + 1, k - v.width, k + v.width].allSatisfy({ v.triangles[$0] >= 0 }) else { continue }
                 let q = v.corner + SIMD2(Float(x), Float(y)) + camera.center, i = Int(q.x), j = Int(q.y)
                 guard i >= 0, j >= 0, i < w, j < h else { continue }
-                let shade = 0.35 + 0.7 * max(0, simd_dot(turn.act(shape.normals[Int(v.triangles[y * v.width + x])]), sun))
-                light[j * w + i] = p.color.look * shade * (v.marks[y * v.width + x] == 0 ? 1 : 0.6)
+                let shade = 0.35 + 0.7 * max(0, simd_dot(turn.act(shape.normals[Int(v.triangles[k])]), sun))
+                light[j * w + i] = p.color.look * shade * (v.marks[k] == 0 ? 1 : 0.6)
             } }
         }
         return Photo(width: w, height: h, pixels: light.enumerated().map { k, c in

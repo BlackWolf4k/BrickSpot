@@ -10,9 +10,13 @@ public struct SearchScene: Sendable {
     /// Pixel below the camera in the turned picture.
     let center: SIMD2<Float>
     public let table: TableScene
+    /// What kind of colour each pixel has, as in `Plastic.index`.
+    let kinds: [UInt16]
     let edges: EdgeMap
     /// 0 to 1: how clear a line runs through a pixel; only the crest of each line counts.
     let lines: [Float]
+    /// Where nothing but the plain table shows, in patches of some size: neither glare on plastic nor the seam between two pieces.
+    let bare: [Bool]
     let bank: LineBank
     private let turn: simd_quatf
 
@@ -55,12 +59,47 @@ public struct SearchScene: Sendable {
                 }
             }
         }
-        table = TableScene(Photo(width: ow, height: oh, pixels: out))
+        let table = TableScene(Photo(width: ow, height: oh, pixels: out))
+        self.table = table
+        var kinds = [UInt16](repeating: 0, count: ow * oh)
+        table.colors.withUnsafeBufferPointer { c in
+            nonisolated(unsafe) let c = c
+            Parallel.rows(oh, &kinds, ow) { y, row in for x in 0..<ow { row[x] = UInt16(Plastic.index(c[y * ow + x])) } }
+        }
+        self.kinds = kinds
         overhead = Overhead(focal: f, distance: camera.distance)
         let e = EdgeMap(table)
         edges = e
         lines = Self.lines(e)
+        bare = Self.bare(table)
         bank = LineBank(e, lines)
+    }
+
+    static func bare(_ t: TableScene) -> [Bool] {
+        let w = t.width, h = t.height, reach = 2
+        var map = [Bool](repeating: false, count: w * h)
+        t.colors.withUnsafeBufferPointer { c in
+            nonisolated(unsafe) let c = c
+            Parallel.rows(h, &map, w) { y, row in for x in 0..<w { let q = c[y * w + x], low = simd_reduce_min(q), high = simd_reduce_max(q); row[x] = low > 0.86 && high < 1.16 && high - low < 0.1 } }
+        }
+        // What is left after taking away everything narrower than five pixels.
+        func pass(_ map: [Bool], along step: Int, all isAll: Bool) -> [Bool] {
+            var out = [Bool](repeating: false, count: w * h)
+            map.withUnsafeBufferPointer { m in
+                nonisolated(unsafe) let m = m
+                Parallel.rows(h, &out, w) { y, row in
+                    guard step == 1 || y >= reach && y < h - reach else { return }
+                    for x in (step == 1 ? reach : 0)..<(step == 1 ? w - reach : w) {
+                        let i = y * w + x
+                        var v = isAll
+                        for k in -reach...reach where m[i + k * step] != isAll { v = !isAll; break }
+                        row[x] = v
+                    }
+                }
+            }
+            return out
+        }
+        return pass(pass(pass(pass(map, along: 1, all: true), along: w, all: true), along: 1, all: false), along: w, all: false)
     }
 
     /// From the turned picture back to the pixel of the photo.
@@ -167,8 +206,20 @@ struct LineBank: Sendable {
 
 /// What to look for: points on lines, in calm areas and of the right colour, relative to the table point under the piece.
 struct Pattern: Sendable {
-    struct Sample: Sendable { var at: SIMD2<Float>, angle: Float, map: Int }
-    var samples: [Sample]
+    /// Kept small, because many are stored: places in sixteenths of a pixel, angles in thousandths of a radian.
+    struct Sample: Sendable {
+        private let x: Int16, y: Int16, turn: Int16
+        let map: UInt8
+
+        init(at p: SIMD2<Float>, angle: Float, map: Int) {
+            func small(_ v: Float) -> Int16 { Int16(max(-32000, min(32000, v.rounded()))) }
+            x = small(p.x * 16); y = small(p.y * 16); turn = small(angle * 1000); self.map = UInt8(map)
+        }
+
+        var at: SIMD2<Float> { SIMD2(Float(x), Float(y)) / 16 }
+        var angle: Float { Float(turn) / 1000 }
+    }
+    private let samples: [Sample]
 
     /// `view` was made at half resolution.
     init?(_ view: PieceView, origin: SIMD2<Float>) {
@@ -213,14 +264,40 @@ struct Pattern: Sendable {
         var lines: [Int] = [], colors: [Int] = []
         lines.reserveCapacity(samples.count)
         for p in samples {
-            let x = Int((p.at.x * c + p.at.y * s).rounded()), y = Int((-p.at.x * s + p.at.y * c).rounded())
+            let at = p.at, x = Int((at.x * c + at.y * s).rounded()), y = Int((-at.x * s + at.y * c).rounded())
             if p.map == LineBank.color { colors.append(bank.offset(0, x, y)); continue }
-            guard p.map == 0 else { lines.append(bank.offset(p.map, x, y)); continue }
+            guard p.map == 0 else { lines.append(bank.offset(Int(p.map), x, y)); continue }
             var o = Int(((p.angle - a) / step).rounded()) % LineBank.directions
             if o < 0 { o += LineBank.directions }
             lines.append(bank.offset(o, x, y))
         }
         return (lines, colors)
+    }
+}
+
+/// Patterns that were drawn before. The same parts are compared again and again, and drawing them would take most of the time.
+final class PatternStore: @unchecked Sendable {
+    static let shared = PatternStore()
+
+    struct Key: Hashable, Sendable { let shape: Int32, pose: UInt8, ring: UInt8, view: UInt8, camera: Int16 }
+
+    private final class Shelf {
+        let lock = NSLock()
+        var patterns: [Key: Pattern?] = [:]
+    }
+    private let shelves = (0..<32).map { _ in Shelf() }
+    /// About a kilobyte each.
+    private static let room = 80_000
+
+    subscript(_ key: Key, _ draw: () -> Pattern?) -> Pattern? {
+        let shelf = shelves[Int(UInt(bitPattern: key.hashValue) % 32)]
+        if let known = shelf.lock.withLock({ shelf.patterns[key] }) { return known }
+        let new = draw()
+        shelf.lock.withLock {
+            if shelf.patterns.count >= Self.room / 32 { shelf.patterns.removeAll(keepingCapacity: true) }
+            shelf.patterns[key] = .some(new)
+        }
+        return new
     }
 }
 
@@ -251,22 +328,25 @@ extension SearchScene {
         let half = overhead.scaled(0.5), tile = Self.tile, tilesX = (bank.columns + tile - 1) / tile, tilesY = (bank.rows + tile - 1) / tile, tiles = tiles ?? Array(0..<(tilesX * tilesY))
         // The farther from the middle of the picture, the more one sees of a piece's side. Ends of long pieces move faster.
         let reach = max(8, shape.radius * half.scale), step = min(Float(6) * .pi / 180, 2.4 / reach), turns = Int((2 * .pi / step).rounded(.up)), angle = 2 * Float.pi / Float(turns)
-        let ring: Float = 60, middle = center / 2
+        let ring = Self.ring, middle = center / 2
         let rings = Int(simd_length(simd_max(middle, SIMD2(Float(bank.columns), Float(bank.rows)) * 2 - middle)) / ring) + 1
-        // Drawn every few degrees only; in between, the drawing is turned a little.
-        let views = min(turns, 48), wide = 2 * Float.pi / Float(views)
+        let views = Self.views, wide = 2 * Float.pi / Float(views)
         @Sendable func away(_ t: Int) -> SIMD2<Float> { SIMD2(Float(t % tilesX * tile + tile / 2), Float(t / tilesX * tile + tile / 2)) * 2 - middle }
         @Sendable func ringNumber(_ t: Int) -> Int { min(rings - 1, Int((simd_length(away(t)) / ring).rounded())) }
-        let needed = Set(tiles.map(ringNumber))
-        let poses = shape.poses, patterns = Parallel.map(poses.count * rings * views) { k -> Pattern? in
-            needed.contains(k / views % rings) ? pattern(shape, k / (rings * views), Float(k % views) * wide, distance: Float(k / views % rings) * ring, half) : nil
-        }
+        let poses = shape.poses, needed = Set(tiles.map(ringNumber))
+        var drawings = Set<Drawing>()
+        for p in poses.indices { for r in needed { for v in 0..<views { drawings.insert(drawing(poses[p], p, ring: r, view: v, half)) } } }
+        let order = Array(drawings), patterns = Dictionary(uniqueKeysWithValues: zip(order, Parallel.map(order.count) { pattern(shape, order[$0], half) }))
+        let known = poses.indices.map { p in (0..<rings).map { r in (0..<views).map { v in
+            let d = drawing(poses[p], p, ring: r, view: v, half)
+            return (d.view, patterns[d] ?? nil)
+        } } }
         let found = Parallel.map(tiles.count) { n -> [Guess] in
             let t = tiles[n], i0 = t % tilesX * tile, j0 = t / tilesX * tile, away = away(t), r = ringNumber(t), azimuth = atan2(-away.y, away.x)
             var out: [Guess] = []
             for p in poses.indices { for k in 0..<turns {
-                let view = Int((Float(k) * angle / wide).rounded())
-                guard let pattern = patterns[(p * rings + r) * views + view % views], let b = best(pattern.offsets(turnedBy: azimuth + Float(k) * angle - Float(view) * wide, bank), colors, column: i0, row: j0, rows: tile) else { continue }
+                let (view, pattern) = known[p][r][Int((Float(k) * angle / wide).rounded()) % views]
+                guard let pattern, let b = best(pattern.offsets(turnedBy: azimuth + Float(k) * angle - Float(view) * wide, bank), colors, column: i0, row: j0, rows: tile) else { continue }
                 out.append(Guess(pose: p, angle: Float(k) * angle + azimuth, at: b.at, score: b.score))
             } }
             return Self.best(out, 40, step: angle)
@@ -276,12 +356,13 @@ extension SearchScene {
 
     /// Compares a piece with the places at most `reach` pixels from `at`, turned by one of the given angles.
     func scan(_ shape: Shape, colors: [UInt8], around at: SIMD2<Float>, reach: Float, angles: [Float], poses: [Int], limit: Int) -> [Guess] {
-        let half = overhead.scaled(0.5), away = (at - center) / 2, azimuth = atan2(-away.y, away.x), low = simd_max((at - reach) / 4, .zero), high = simd_min((at + reach) / 4, SIMD2(Float(bank.columns), Float(bank.rows)) - 1)
+        let half = overhead.scaled(0.5), away = (at - center) / 2, azimuth = atan2(-away.y, away.x), ring = Int((simd_length(away) / Self.ring).rounded()), wide = 2 * Float.pi / Float(Self.views), low = simd_max((at - reach) / 4, .zero), high = simd_min((at + reach) / 4, SIMD2(Float(bank.columns), Float(bank.rows)) - 1)
         guard low.x < high.x, low.y < high.y else { return [] }
         let i0 = Int(low.x), j0 = Int(low.y), rows = min(bank.rows - j0, Int(high.y) - j0 + 1), step = Float(6) * .pi / 180
         var out: [Guess] = []
         for p in poses { for a in angles {
-            guard let offsets = pattern(shape, p, a - azimuth, distance: simd_length(away), half)?.offsets(turnedBy: azimuth, bank) else { continue }
+            let view = Int(((a - azimuth) / wide).rounded()), d = drawing(shape.poses[p], p, ring: ring, view: (view % Self.views + Self.views) % Self.views, half)
+            guard let offsets = pattern(shape, d, half)?.offsets(turnedBy: a - Float(d.view) * wide, bank) else { continue }
             for i in stride(from: i0, through: Int(high.x), by: 16) {
                 guard let b = best(offsets, colors, column: i, row: j0, rows: rows), abs(b.at.x - at.x) <= reach + 4 else { continue }
                 out.append(Guess(pose: p, angle: a, at: b.at, score: b.score))
@@ -290,12 +371,30 @@ extension SearchScene {
         return Self.best(out, limit, step: step)
     }
 
-    /// The piece as seen at the given distance to the right of the point below the camera, at half the resolution.
-    private func pattern(_ shape: Shape, _ k: Int, _ angle: Float, distance: Float, _ half: Overhead) -> Pattern? {
-        let pose = shape.poses[k], origin = SIMD2(distance, 0)
-        var place = half.place(origin)
-        place.z = pose.height
-        return PieceView(shape, Placement(turn: simd_quatf(angle: angle, axis: SIMD3(0, 0, 1)) * pose.turn, at: place), half).flatMap { Pattern($0, origin: origin) }
+    /// Pieces are drawn at some distances from the point below the camera only, in pixels at half the resolution, and every few degrees; in
+    /// between, the drawing is turned a little.
+    private static let ring: Float = 60, views = 48
+
+    private struct Drawing: Hashable, Sendable { let pose: Int, ring: Int, view: Int }
+
+    /// The drawing that stands in for a view. The higher a piece is, and the farther from the middle, the more its top seems to lean outwards.
+    /// That must not be off by much more than a pixel, but flat pieces look nearly the same from everywhere.
+    private func drawing(_ pose: Shape.Pose, _ k: Int, ring: Int, view: Int, _ half: Overhead) -> Drawing {
+        let ring = pose.top < 5.2 ? (ring + 1) / 2 * 2 : ring, lean = pose.top / (half.distance - pose.top) * Float(ring) * Self.ring
+        guard ring > 0 else { return Drawing(pose: k, ring: 0, view: 0) }
+        let spread = asin(min(1, 0.8 / lean)), count = [6, 8, 12, 16, 24].first { .pi / Float($0) <= spread } ?? Self.views, step = Self.views / count
+        return Drawing(pose: k, ring: ring, view: (view + step / 2) / step * step % Self.views)
+    }
+
+    /// The piece as seen to the right of the point below the camera, at half the resolution.
+    private func pattern(_ shape: Shape, _ d: Drawing, _ half: Overhead) -> Pattern? {
+        PatternStore.shared[.init(shape: shape.id, pose: UInt8(d.pose), ring: UInt8(min(255, d.ring)), view: UInt8(d.view), camera: Int16(200 * log(half.distance))), {
+            let pose = shape.poses[d.pose], origin = SIMD2(Float(d.ring) * Self.ring, 0)
+            var place = half.place(origin)
+            place.z = pose.height
+            let turn = simd_quatf(angle: Float(d.view) * 2 * .pi / Float(Self.views), axis: SIMD3(0, 0, 1)) * pose.turn
+            return PieceView(shape, Placement(turn: turn, at: place), half).flatMap { Pattern($0, origin: origin) }
+        }]
     }
 
     /// Best of 32 cells in each of the given rows; how much of the pattern is there, and the place in the turned picture.
@@ -338,17 +437,18 @@ extension SearchScene {
         return out
     }
 
-    /// Colour evidence at half resolution, as bytes, laid out for the scan.
-    func colorMap(_ evidence: [Float]) -> [UInt8] {
-        let w = bank.columns * 2, h = bank.rows * 2, full = table.width
+    /// What the pixels say about a colour, at half resolution, as bytes, laid out for the scan.
+    func colorMap(_ values: [Int8]) -> [UInt8] {
+        let w = bank.columns * 2, h = bank.rows * 2, full = table.width, low = Int(-2 * Evidence.steps), high = Int(0.7 * Evidence.steps), scale = 255 / Float(4 * (high - low))
         var out = [UInt8](repeating: 0, count: w * h)
-        table.colors.withUnsafeBufferPointer { c in
-            nonisolated(unsafe) let c = c
+        values.withUnsafeBufferPointer { v in
+            nonisolated(unsafe) let v = v
             Parallel.rows(h, &out, w) { y, row in
                 for x in 0..<w {
-                    var sum: Float = 0
-                    for i in [2 * y * full + 2 * x, 2 * y * full + 2 * x + 1, (2 * y + 1) * full + 2 * x, (2 * y + 1) * full + 2 * x + 1] { sum += max(-2, min(0.7, evidence[Plastic.index(c[i])])) }
-                    row[x] = UInt8(max(0, (sum / 4 + 2) / 2.7 * 255))
+                    let i = 2 * y * full + 2 * x
+                    var sum = -4 * low
+                    for k in [i, i + 1, i + full, i + full + 1] { sum += max(low, min(high, Int(v[k]))) }
+                    row[x] = UInt8(Float(sum) * scale)
                 }
             }
         }

@@ -5,8 +5,10 @@ import simd
 /// How much each count speaks for or against the piece was learned from photos of known pieces.
 struct Traits: Sendable {
     /// Outline next to the table, to plastic of the same colour, to something else; then the lines inside: faint ones, strong ones, studs and
-    /// dents; five steps of clarity each. Then lines that do not belong there, and the colour of level and of other faces.
-    static let count = 7 * 5 + 3 + 12
+    /// dents; five steps of clarity each. Then lines that do not belong there, and the colour of level and of other faces. Then the plain table
+    /// where there should be a piece: surface, and outline with nothing but table on both sides. Finally how much of its least visible side is
+    /// missing, from 0 to 1: because the same surface goes on, and because the table does.
+    static let count = 7 * 5 + 3 + 12 + 2 + 2, faces = 38..<50
     var values = [Float](repeating: 0, count: count)
 
     static func liveliness(_ v: Float) -> Int { v < 0.06 ? 0 : v < 0.12 ? 1 : v < 0.2 ? 2 : v < 0.4 ? 3 : 4 }
@@ -15,17 +17,30 @@ struct Traits: Sendable {
 
 extension SearchScene {
     /// `up` is the share of each face that looks at the camera.
-    func traits(_ v: PieceView, _ shape: Shape, _ placement: Placement, _ evidence: [Float]) -> Traits {
+    func traits(_ v: PieceView, _ shape: Shape, _ placement: Placement, _ evidence: Evidence, table ground: Evidence) -> Traits {
         var t = Traits()
-        let millimetre = 1 / overhead.scale, w = v.width, h = v.height, colors = table.colors
+        let millimetre = 1 / overhead.scale, w = v.width, h = v.height
+        // Pieces that may look like the table themselves are not judged by it.
+        let isUnlikeTable = evidence.ofTable < -1.5
+        func isBare(_ q: SIMD2<Float>) -> Bool { q.x >= 0 && q.y >= 0 && Int(q.x) < width && Int(q.y) < height && bare[Int(q.y) * width + Int(q.x)] }
+        // By the direction a side faces: its length, and how much of it is missing for either reason.
+        var sides = [SIMD3<Float>](repeating: .zero, count: 24)
         for p in v.outline {
             let q = p.at + center, c = line(near: q, p.normal, reach: 2).clarity, o = q + p.normal * 4, x = Int(o.x), y = Int(o.y)
             var side = 2
             if o.x >= 0, o.y >= 0, x < width, y < height {
-                let color = colors[y * width + x]
-                if simd_reduce_min(color) > 0.75 { side = 0 } else if evidence[Plastic.index(color)] > 0 { side = 1 }
+                let e = evidence[y * width + x]
+                if ground[y * width + x] > max(0, e) { side = 0 } else if e > 0 { side = 1 }
             }
-            t.values[side * 5 + Traits.step(c)] += millimetre * p.length
+            let length = millimetre * p.length, i = q - p.normal * 4, isEmpty = isUnlikeTable && isBare(o) && isBare(i)
+            t.values[side * 5 + Traits.step(c)] += length
+            if isEmpty { t.values[51] += length }
+            let goesOn = side == 1 && c < 0.3 && i.x >= 0 && i.y >= 0 && Int(i.x) < width && Int(i.y) < height && evidence[Int(i.y) * width + Int(i.x)] > 0
+            sides[Int((atan2(p.normal.y, p.normal.x) / (2 * .pi) + 1) * 24) % 24] += SIMD3(length, goesOn ? length : 0, isEmpty ? length : 0)
+        }
+        for k in 0..<24 {
+            let s = sides[k] + sides[(k + 1) % 24] + sides[(k + 23) % 24]
+            if s.x > 6 { t.values[52] = max(t.values[52], s.y / s.x); t.values[53] = max(t.values[53], s.z / s.x) }
         }
         for p in v.inner where p.strength > 0.3 {
             let c = line(near: p.at + center, p.normal, reach: 2).clarity
@@ -40,8 +55,10 @@ extension SearchScene {
             guard triangle >= 0 else { continue }
             let q = SIMD2(Float(x) + 0.5, Float(y) + 0.5) + v.corner + center, i = Int(q.y) * width + Int(q.x)
             guard q.x >= 0, q.y >= 0, Int(q.x) < width, Int(q.y) < height else { continue }
-            let e = evidence[Plastic.index(colors[i])], isLevel = abs((turn * shape.normals[Int(triangle)]).z) > 0.8
+            let e = evidence[i], isLevel = abs((turn * shape.normals[Int(triangle)]).z) > 0.8
             t.values[38 + (isLevel ? 0 : 6) + (e < -2 ? 0 : e < -1 ? 1 : e < 0 ? 2 : e < 0.5 ? 3 : e < 1 ? 4 : 5)] += area
+            // A little inside, since pieces are never fitted perfectly.
+            if isUnlikeTable, bare[i], v.triangles[k - 3] >= 0, v.triangles[k + 3] >= 0, v.triangles[k - 3 * w] >= 0, v.triangles[k + 3 * w] >= 0 { t.values[50] += area }
             guard lines[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }

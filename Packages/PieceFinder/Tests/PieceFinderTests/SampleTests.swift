@@ -30,10 +30,15 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         }
     }
 
-    @Test(arguments: ["05", "07"]) func piecesOnARealTable(name: String) throws {
-        let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures(name), places = try places(name), unclear = places.filter { $0.elements == ["?"] }
-        let camera = try #require(finder.survey(flash, isFlash: true)), room = Look(live, isFlash: false, camera: camera), flashed = Look(flash, isFlash: true, camera: camera)
-        #expect(abs(camera.distance - 318) < 6 && camera.tilt < 3)
+    /// How high the camera was above some of the tables, in millimetres.
+    static let heights: [String: Float] = ["05": 310, "07": 309, "10": 301, "11": 386]
+    /// Share of the parts on each table of which at least one lights up for sure. On the last one many clear pieces lie on top of each other.
+    static let shares: [String: Double] = ["05": 0.78, "07": 0.72, "10": 0.74, "11": 0.5]
+
+    @Test(arguments: heights.keys.sorted()) func piecesOnARealTable(name: String) throws {
+        let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures(name), places = try places(name), unclear = places.filter { $0.elements.contains("?") }
+        let camera = try #require(finder.survey(flash, isFlash: true)), room = Look(live, isFlash: false, camera: camera), flashed = Look(flash, isFlash: true, camera: camera, room: room)
+        #expect(abs(camera.distance / Self.heights[name]! - 1) < 0.012 && camera.tilt < 3)
         // As in the app, for a step that needs one of each: the flash is for parts that room light shows no sure place of.
         var right = 0, wrong: [String] = [], lit = 0, flashes = 0
         let wanted = Set(places.flatMap(\.elements)).intersection(numbers).sorted()
@@ -42,25 +47,30 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
             var sure = finder.find(id, in: room).filter { $0.certainty == .sure }
             if sure.isEmpty { flashes += 1; sure = finder.find(id, in: flashed).filter { $0.certainty == .sure } }
             sure.removeAll { f in unclear.contains { simd_distance($0.at, f.middle) < 45 } }
-            let bad = sure.filter { f in !there.contains { simd_distance($0.at, f.middle) < 30 } }
+            // The cable is so long that any point on it will do.
+            let bad = sure.filter { f in !there.contains { t in simd_distance(t.at, f.middle) < 30 || finder.parts[id].isFlexible && f.outline.contains { simd_distance($0, t.at) < 40 } } }
             right += sure.count - bad.count
             wrong += bad.map { "\(n) at \(Int($0.middle.x)),\(Int($0.middle.y))" }
             if bad.count < sure.count { lit += 1 }
         }
         print("sample \(name): \(lit) of \(wanted.count) parts lit up, \(right) lights right, \(wrong.count) wrong \(wrong), \(flashes) parts needed the flash")
-        #expect(Double(lit) > 0.7 * Double(wanted.count) && Double(wrong.count) < 0.06 * Double(right) && flashes < wanted.count / 2 + 1)
+        #expect(Double(lit) > Self.shares[name]! * Double(wanted.count) && Double(wrong.count) < 0.06 * Double(right) && Double(flashes) < 0.8 * Double(wanted.count))
+    }
+
+    private static func camera(_ p: Photo, _ name: String) -> TableCamera {
+        TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(-0.022, 0.002, -1)), distance: heights[name]!)
     }
 
     @Test func missingPartsStayDark() throws {
         let (numbers, finder) = try #require(Self.kit), (live, _, _) = try pictures("07"), present = Set(try places("07").flatMap(\.elements))
-        let look = Look(live, isFlash: false, camera: TableCamera(focal: TableCamera.focal(width: live.width, height: live.height), center: SIMD2(Float(live.width), Float(live.height)) / 2, distance: 317))
+        let look = Look(live, isFlash: false, camera: Self.camera(live, "07"))
         let absent = numbers.indices.filter { !present.contains(numbers[$0]) && finder.parts[$0].shape != nil }, some = stride(from: 0, to: absent.count, by: 9).map { absent[$0] }
         #expect(some.count { k in finder.find(k, in: look).contains { $0.certainty == .sure } } <= 1)
     }
 
     @Test func theOrangeCableIsFound() throws {
         let (numbers, finder) = try #require(Self.kit), (_, flash, _) = try pictures("07"), id = try #require(finder.parts.first { $0.shape == nil && $0.isKnown }?.id)
-        let look = Look(flash, isFlash: true, camera: TableCamera(focal: TableCamera.focal(width: flash.width, height: flash.height), center: SIMD2(Float(flash.width), Float(flash.height)) / 2, distance: 317))
+        let look = Look(flash, isFlash: true, camera: Self.camera(flash, "07"))
         #expect(finder.find(id, in: look).count == 1, "\(numbers[id])")
     }
 

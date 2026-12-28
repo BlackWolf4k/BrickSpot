@@ -37,15 +37,76 @@ extension Photo {
 }
 
 extension Debug {
-    /// One line per sighting with all its traits, for learning the weights.
-    public static func traits(_ finder: Finder, _ look: Look, _ id: Int, _ number: String) {
+    /// One line per sighting, before anything is compared: "PLACE number x y share score pose".
+    public static func places(_ finder: Finder, _ look: Look, _ id: Int, _ number: String) {
+        guard let k = finder.parts.firstIndex(where: { $0.id == id }) else { return }
+        for s in finder.sightings(k, in: look) {
+            let q = look.scene.photoPoint(s.fit.view.middle + look.scene.center)
+            print(String(format: "PLACE %@ %.0f %.0f %.3f %.3f %d", number, q.x, q.y, s.fit.marks.share, s.score, s.fit.pose))
+        }
+    }
+
+    /// Where the time goes when a place is compared with other parts.
+    public static func pace(_ finder: Finder, _ look: Look, _ id: Int) {
+        let k = finder.parts.firstIndex { $0.id == id }!, start = Date(), all = finder.sightings(k, in: look)
+        func ms(_ d: Date) -> Double { Date().timeIntervalSince(d) * 1000 }
+        print(String(format: "%d sightings %.0f ms", all.count, ms(start)))
+        for s in all.prefix(4) {
+            let a = Date(), n = finder.rivals(of: s, .along, in: look).count, ta = ms(a), b = Date(), m = finder.rivals(of: s, .askew, in: look).count
+            print(String(format: "  along %d rivals %.0f ms, askew %d rivals %.0f ms", n, ta, m, ms(b)))
+        }
+        let s = all[0], at = look.scene.overhead(SIMD3(s.fit.placement.at.x, s.fit.placement.at.y, 0)) + look.scene.center, angles = (0..<36).map { Float($0) * .pi / 18 }
+        var patterns = 0.0, scans = 0.0, fits = 0.0, count = 0
+        for p in finder.parts where p.shape != nil && p.color == finder.parts[k].color {
+            let e = finder.evidence(p.color, in: look), poses = Array(p.shape!.poses.indices), a = Date()
+            _ = look.scene.scan(p.shape!, colors: e.map, around: at, reach: 1, angles: angles, poses: poses, limit: 6); patterns += ms(a)
+            let b = Date(), found = look.scene.scan(p.shape!, colors: e.map, around: at, reach: 80, angles: angles, poses: poses, limit: 6); scans += ms(b)
+            let c = Date(); for g in found { _ = look.scene.fit(p.shape!, g, evidence: e) }; fits += ms(c); count += poses.count
+        }
+        print(String(format: "  one thread, %d ways to lie at 36 angles: drawing %.0f ms, scanning %.0f ms, fitting %.0f ms", count, patterns, scans - patterns, fits))
+    }
+
+    /// Why a part known to lie at a place is not found there: how well its best guesses there match, compared with the guesses all over the table.
+    public static func why(_ finder: Finder, _ look: Look, _ id: Int, _ number: String, at pixel: SIMD2<Float>) {
+        guard let k = finder.parts.firstIndex(where: { $0.id == id }), let shape = finder.parts[k].shape else { return }
+        let scene = look.scene, at = scene.turnedPoint(pixel), evidence = finder.evidence(finder.parts[k].color, in: look), colors = evidence.map
+        let all = scene.scan(shape, colors: colors, limit: 240), last = all.last?.score ?? 0
+        let here = scene.scan(shape, colors: colors, around: at, reach: 40, angles: (0..<72).map { Float($0) * .pi / 36 }, poses: Array(shape.poses.indices), limit: 12)
+        let fits = here.compactMap { g in scene.fit(shape, g, evidence: evidence).map { (g, $0) } }.filter { simd_distance($0.1.view.middle + scene.center, at) < 30 * SearchScene.density * scene.camera.distance / scene.camera.focal }
+        print(String(format: "WHY %@ at %.0f,%.0f: %d guesses from %.2f down to %.2f", number, pixel.x, pixel.y, all.count, all.first?.score ?? 0, last))
+        for (g, f) in fits.sorted(by: { $0.1.marks.total > $1.1.marks.total }).prefix(3) {
+            print(String(format: "    guess %.2f pose %d | outline %.2f inner %.2f colour %.2f stray %.2f share %.2f | tilt %.0f rise %.1f | score %.2f", g.score, f.pose, f.marks.outline, f.marks.inner, f.marks.color, f.marks.stray, f.marks.share, simd_length(f.tilt) * 180 / .pi, f.rise, finder.score(f, k, in: look)))
+        }
+        if fits.isEmpty { print("    no fit at all") }
+    }
+
+    /// One line per sighting with all its traits, for learning the weights, each followed by the other parts that may lie there.
+    public static func traits(_ finder: Finder, _ look: Look, _ id: Int, _ numbers: [String]) {
         let k = finder.parts.firstIndex { $0.id == id }!, part = finder.parts[k]
-        guard let shape = part.shape else { return }
-        let evidence = finder.evidence(part.color, look.light), scene = look.scene
-        for s in finder.sightings(k, in: look, Kept()) {
-            let f = s.fit, q = scene.photoPoint(f.view.middle + scene.center), m = f.marks
-            print(String(format: "FOUND %@ %.0f %.0f %.3f %.1f %.1f %d %.3f 0 0 0 %.1f %.1f %.3f ", number, q.x, q.y, m.share, m.total, m.best, f.pose, s.score, simd_length(f.tilt) * 180 / .pi, f.rise, shape.poses[f.pose].chance)
-                + scene.traits(f.view, shape, f.placement, evidence).values.map { String(format: "%.1f", $0) }.joined(separator: " "))
+        guard part.shape != nil else { return }
+        let number = numbers[k], scene = look.scene
+        func line(_ kind: String, _ s: Sighting, _ number: String) {
+            let f = s.fit, q = scene.photoPoint(f.view.middle + scene.center), m = f.marks, shape = finder.parts[s.part].shape!
+            print(String(format: "%@ %@ %.0f %.0f %.3f %.1f %.1f %d %.3f 0 0 0 %.1f %.1f %.3f ", kind, number, q.x, q.y, m.share, m.total, m.best, f.pose, s.score, simd_length(f.tilt) * 180 / .pi, f.rise, shape.poses[f.pose].chance)
+                + scene.traits(f.view, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: finder.evidence(nil, in: look)).values.map { String(format: "%.2f", $0) }.joined(separator: " "))
+        }
+        for (i, s) in finder.sightings(k, in: look).enumerated() {
+            line("FOUND", s, number)
+            if s.score > -2.2, i < 18 { for t in [Finder.Turn.along, .askew] { for r in finder.rivals(of: s, t, in: look).prefix(6) { line("RIVAL", r, numbers[r.part]) } } }
+        }
+    }
+}
+
+extension Finder {
+    /// Shows how well the camera can be measured.
+    public func examine(_ photo: Photo, isFlash: Bool) {
+        guard let studs = Calibration(TableScene(photo), focal: TableCamera.focal(width: photo.width, height: photo.height))?.camera else { return print("no studs") }
+        func show(_ title: String, _ c: TableCamera, _ more: String = "") { print(String(format: "  %@ %.1f mm (%.4f %.4f)", title, c.distance, c.up.x, c.up.y), more) }
+        show("studs", studs)
+        for (outline, share) in [(0.7, 0.5), (0.6, 0.42)] as [(Float, Float)] {
+            let start = Date()
+            guard let m = measure(photo, isFlash, from: studs, outline: outline, share: share, most: 40) else { continue }
+            show("pieces", m.camera, String(format: "offset %.2f px, %d of %d, fit %.2f, %.1f s", m.adjustment.offset, m.anchors, m.found, m.adjustment.fits.reduce(0, +) / Float(max(1, m.adjustment.fits.count)), Date().timeIntervalSince(start)))
         }
     }
 }
@@ -56,5 +117,52 @@ extension TableScene {
         var sum = SIMD3<Float>.zero
         for b in -1...1 { for a in -1...1 { sum += colors[(y + b) * width + x + a] } }
         return sum / 9
+    }
+}
+
+extension Debug {
+    /// Draws a part from above, in every way it can lie.
+    public static func shape(_ s: Shape, scale: Float, to url: URL) {
+        let camera = Overhead(focal: scale * 300, distance: 300)
+        let views = s.poses.compactMap { p in PieceView(s, Placement(turn: p.turn, at: SIMD3(0, 0, p.height)), camera).map { (p, $0) } }
+        let w = views.map(\.1.width).reduce(0) { $0 + $1 + 10 }, h = views.map(\.1.height).max() ?? 1
+        var out = Photo(width: max(1, w), height: h, pixels: .init(repeating: SIMD4(235, 235, 235, 255), count: max(1, w) * h)), left = 0
+        let light = simd_normalize(SIMD3<Float>(-0.45, 0.6, 1))
+        for (p, v) in views {
+            let m = simd_float3x3(p.turn)
+            for y in 0..<v.height { for x in 0..<v.width {
+                let i = y * v.width + x, t = v.triangles[i]
+                guard t >= 0 else { continue }
+                var n = m * s.normals[Int(t)]
+                if n.z < 0 { n = -n }
+                let g = v.marks[i] == 0 ? UInt8(60 + 150 * max(0, simd_dot(n, light))) : 20
+                out.pixels[y * out.width + left + x] = SIMD4(g, g, g, 255)
+            } }
+            left += v.width + 10
+        }
+        write(out.image(), to: url)
+    }
+}
+
+extension Finder {
+    /// Pixels of a piece that lies at a known place, relative to the table, in two looks from the same place, for learning how its colour looks:
+    /// of level faces and of others.
+    public func pixels(of id: Int, at pixel: SIMD2<Float>, in look: Look, _ second: Look) -> (level: [(SIMD3<Float>, SIMD3<Float>)], other: [(SIMD3<Float>, SIMD3<Float>)], miss: Float)? {
+        guard let k = parts.firstIndex(where: { $0.id == id }), let shape = parts[k].shape else { return nil }
+        let scene = look.scene, at = scene.turnedPoint(pixel), none = Evidence(values: [Int8](repeating: 0, count: scene.width * scene.height), map: [], ofTable: 0)
+        let spots = scene.scan(shape, colors: evidence(parts[k].color, in: look).map, around: at, reach: 40, angles: (0..<72).map { Float($0) * .pi / 36 }, poses: Array(shape.poses.indices), limit: 16)
+        let fits = Parallel.map(spots.count) { scene.fit(shape, spots[$0], evidence: none) }.compactMap { $0 }.filter { simd_distance($0.view.middle + scene.center, at) < 22 }
+        guard let f = fits.max(by: { $0.marks.outline + $0.marks.inner * 0.5 < $1.marks.outline + $1.marks.inner * 0.5 }) else { return nil }
+        let v = f.view, turn = simd_float3x3(f.placement.turn), w = v.width
+        var level: [(SIMD3<Float>, SIMD3<Float>)] = [], other = level
+        for y in 5..<max(6, v.height - 5) { for x in 5..<max(6, w - 5) {
+            let i = y * w + x
+            guard v.triangles[i] >= 0, (-4...4).allSatisfy({ d in v.triangles[i + d] >= 0 && v.triangles[i + d * w] >= 0 && v.marks[i + d / 2] == 0 && v.marks[i + d / 2 * w] == 0 }) else { continue }
+            let q = SIMD2(Float(x) + 0.5, Float(y) + 0.5) + v.corner + scene.center
+            guard q.x >= 0, q.y >= 0, Int(q.x) < scene.width, Int(q.y) < scene.height else { continue }
+            let j = Int(q.y) * scene.width + Int(q.x), c = (scene.table.colors[j], second.scene.table.colors[j])
+            if abs((turn * shape.normals[Int(v.triangles[i])]).z) > 0.8 { level.append(c) } else { other.append(c) }
+        } }
+        return (level, other, 1 - f.marks.outline)
     }
 }

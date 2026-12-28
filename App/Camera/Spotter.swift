@@ -207,7 +207,7 @@ final class Spotter {
     /// From this share of the picture on, the table is not the same any more.
     private static let change: Float = 0.004
 
-    /// Goes on with what matters most now. A search that is under way still finishes, and what it finds is remembered.
+    /// Goes on with what matters most now.
     private func restart() {
         work?.cancel()
         ahead?.cancel()
@@ -226,7 +226,8 @@ final class Spotter {
             guard await see(feed, finder) else { try? await Task.sleep(for: .milliseconds(300)); continue }
             await hunt(feed, finder)
             guard !Task.isCancelled else { return }
-            let rest = Task(priority: .utility) { await lookAhead(finder) }
+            // Any lower, and macOS would leave it to the slow cores.
+            let rest = Task(priority: .medium) { await lookAhead(finder) }
             ahead = rest
             _ = await follow()
             rest.cancel()
@@ -238,7 +239,8 @@ final class Spotter {
         if var s = seen, let now = camera.glance, now.changes(since: s.glance).share() < Self.change, !s.views.isEmpty {
             // Only the camera may turn out to stand differently.
             guard let stand = camera.stand?.camera, s.views.contains(where: { stand.isNotably(differentFrom: $0.look.scene.camera) }) else { return true }
-            for (i, v) in s.views.enumerated() { s.views[i] = View(picture: v.picture, isFlash: v.isFlash, look: await Self.look(v.picture, v.isFlash, stand)) }
+            let room = await roomLook(s)
+            for (i, v) in s.views.enumerated() { s.views[i] = View(picture: v.picture, isFlash: v.isFlash, look: v.isFlash ? await Self.look(v.picture, true, stand, room) : room ?? v.look) }
             guard !Task.isCancelled else { return false }
             memory.forget()
             memory.begin(s.glance)
@@ -311,6 +313,7 @@ final class Spotter {
         guard !Task.isCancelled, places(of: id).count(where: \.isSure) < count, let errand = memory.errand(for: id, isFlash: v.isFlash) else { return }
         // Some to choose from are nice to have; all of them would take much longer.
         let enough = count + 2, found = await Self.find(errand, in: v.look, enough: enough, finder).map { Place($0, in: v.size) }
+        guard !Task.isCancelled else { return }
         memory.learn(found, from: errand, isComplete: found.count(where: \.isSure) < enough)
     }
 
@@ -335,12 +338,14 @@ final class Spotter {
             mapping = new
             // Every photo tells more precisely how the camera stands.
             camera.stand?.isFresh = false
-            guard let look = await look(picture, isFlash: true, focal: still.equivalentFocal, finder), !Task.isCancelled else { return }
-            // Room light may show what the flash does not, as long as it is still the same table.
+            // Room light may show what the flash does not, and helps to tell colours apart, as long as it is still the same table.
             if after.changes(since: s.glance).share() > 0.001 {
                 s = Seen(glance: after, isFlashed: true)
+                if let p = await Self.photo(frame), let room = await look(p, isFlash: false, focal: nil, finder) { s.views = [View(picture: p, isFlash: false, look: room)] }
+                guard !Task.isCancelled else { return }
                 memory.begin(after)
             }
+            guard let look = await look(picture, isFlash: true, focal: still.equivalentFocal, room: await roomLook(s), finder), !Task.isCancelled else { return }
             s.views.insert(View(picture: picture, isFlash: true, look: look), at: 0)
             seen = s
             return
@@ -348,7 +353,7 @@ final class Spotter {
     }
 
     /// Prepares a picture for the search, and first finds out how the camera stands if that is not known yet.
-    private func look(_ picture: Photo, isFlash: Bool, focal: Float?, _ finder: Finder) async -> Look? {
+    private func look(_ picture: Photo, isFlash: Bool, focal: Float?, room: Look? = nil, _ finder: Finder) async -> Look? {
         if camera.stand?.camera == nil {
             phase = .measuring
             let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? 26)
@@ -356,7 +361,14 @@ final class Spotter {
             camera.stand?.set(new)
         }
         guard let stand = camera.stand?.camera, !Task.isCancelled else { return nil }
-        return await Self.look(picture, isFlash, stand)
+        return await Self.look(picture, isFlash, stand, room)
+    }
+
+    /// The look in room light, seen from exactly where the camera is thought to stand now, to go with a photo with flash.
+    private func roomLook(_ s: Seen) async -> Look? {
+        guard let v = s.views.first(where: { !$0.isFlash }) else { return nil }
+        guard let stand = camera.stand?.camera, v.look.scene.camera != stand else { return v.look }
+        return await Self.look(v.picture, false, stand)
     }
 
     /// Finds out in the background whether the camera still stands as it did. If not, everything is searched again.
@@ -554,7 +566,7 @@ final class Spotter {
     @concurrent private static func finder(_ kit: [(Int, String, Int)]) async -> Finder? { ProjectFolder.library().map { Finder(kit: kit, library: $0) } }
     @concurrent private static func find(_ errand: TableMemory.Errand, in look: Look, enough: Int, _ finder: Finder) async -> [Finder.Find] { finder.find(errand.part, in: look, near: errand.cells, enough: enough) }
     @concurrent private static func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look, _ finder: Finder) async -> Finder.Find? { finder.find(id, at: pixel, in: look) }
-    @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera) async -> Look { Look(p, isFlash: isFlash, camera: camera) }
+    @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room) }
     @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, _ finder: Finder) async -> TableCamera? { finder.survey(p, isFlash: isFlash, focal: focal, known: known) }
 
     @concurrent private static func photo(_ frame: CVPixelBuffer) async -> Photo? { Photo(frame) }

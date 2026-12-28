@@ -80,16 +80,3 @@ import simd
         #expect(PhotoMapping(photo: Toy.photo(SearchTests.pieces, Toy.camera()), frame: other) == nil)
     }
 }
-
-@Suite struct MergeTests {
-    private func find(_ x: Float, _ certainty: Finder.Find.Certainty) -> Finder.Find { Finder.Find(id: 0, certainty: certainty, score: 1, outline: [], middle: SIMD2(x, 100), rivals: []) }
-
-    @Test func looksCompleteEachOther() {
-        let flash = [find(100, .sure), find(200, .maybe), find(300, .maybe)], room = [find(103, .sure), find(204, .sure), find(500, .maybe), find(600, .sure)]
-        let all = Finder.merged([flash, room], within: 20)
-        // The one at 100 is there once, the one at 200 is certain now, and what only room light is unsure about is left out.
-        #expect(all.filter { $0.certainty == .sure }.map(\.middle.x) == [100, 204, 600])
-        #expect(all.filter { $0.certainty == .maybe }.map(\.middle.x) == [300])
-        #expect(Finder.merged([room], within: 20).count == 4 && Finder.merged([], within: 20).isEmpty)
-    }
-}

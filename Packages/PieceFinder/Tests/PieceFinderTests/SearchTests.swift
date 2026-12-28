@@ -64,10 +64,11 @@ import simd
 
     @Test func outlineGoesAroundThePiece() throws {
         let f = try #require(Self.finder.find(11, in: Self.look).first), line = f.outline
-        // Twice the area by the shoelace formula; a plate 2 × 4 covers 512 mm².
-        let area = abs(line.indices.reduce(Float(0)) { s, k in let a = line[k], b = line[(k + 1) % line.count]; return s + a.x * b.y - b.x * a.y }) / 2
-        #expect(abs(area / (512 * pow(Self.camera.focal / (Self.camera.distance - 3), 2)) - 1) < 0.08)
-        #expect(simd_distance(line.reduce(.zero, +) / Float(line.count), f.middle) < 12)
+        // Area and middle by the shoelace formula; a plate 2 × 4 covers 512 mm².
+        var area: Float = 0, middle = SIMD2<Float>.zero
+        for (a, b) in zip(line, line.dropFirst() + line.prefix(1)) { let cross = a.x * b.y - b.x * a.y; area += cross / 2; middle += (a + b) * cross / 6 }
+        #expect(abs(abs(area) / (512 * pow(Self.camera.focal / (Self.camera.distance - 3), 2)) - 1) < 0.08)
+        #expect(simd_distance(middle / area, f.middle) < 2)
     }
 
     @Test func whatLiesThere() throws {

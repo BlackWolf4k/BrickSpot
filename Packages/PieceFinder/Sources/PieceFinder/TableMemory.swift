@@ -18,6 +18,9 @@ public struct Place: Sendable, Equatable {
         self.init(isSure: f.certainty == .sure, outline: f.outline.map { $0 / size }, middle: f.middle / size, rivals: f.rivals, wasSure: f.certainty == .sure)
     }
 
+    /// The same place, after a closer look has cast doubt on it.
+    var doubted: Place { Place(isSure: false, outline: outline, middle: middle, rivals: rivals, wasSure: wasSure) }
+
     /// Whether both mean the same piece.
     func isSame(as other: Place) -> Bool { simd_distance(middle, other.middle) < 0.012 }
 }
@@ -25,7 +28,7 @@ public struct Place: Sendable, Equatable {
 /// What is known about where the parts lie on a table: from all the times it was searched, and from what somebody said about it. Everything
 /// counts for as long as nothing changes at its place, so only what was touched has to be searched for again.
 public struct TableMemory: Sendable {
-    private struct Known: Sendable { let place: Place, moment: Int }
+    private struct Known: Sendable { var place: Place; let moment: Int, isFlash: Bool }
     private struct Search: Hashable { let part: Int, isFlash: Bool }
     private struct Answer: Sendable { let number: Int, part: Int, isThere: Bool, moment: Int; var place: Place }
 
@@ -66,15 +69,23 @@ public struct TableMemory: Sendable {
         return last != current && cells.contains(true) ? Errand(part: part, isFlash: isFlash, cells: cells, moment: current) : nil
     }
 
-    /// Adds what a search has found. Sure places stay known even if a later search misses them. Doubtful ones only hold until the flash has
-    /// been there, because it shows more than room light. A search that ended early, because it had found enough, may have to be made again.
+    /// Adds what a search has found. A photo with flash shows more than room light: doubtful places only hold until it has been searched, and
+    /// what only room light is sure of is doubtful then. Otherwise sure places stay known even if a later search misses them. A search that
+    /// ended early, because it had found enough, may have to be made again.
     public mutating func learn(_ finds: [Place], from errand: Errand, isComplete: Bool = true) {
         let part = errand.part
         guard moments[errand.moment] != nil else { return }
-        let old = known[part] ?? [], new = finds.map { Known(place: $0, moment: errand.moment) }, isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
-        let doubts = (isSettled ? [] : new) + old.filter { !errand.isFlash || errand.cells?.share(within: $0.place.outline) == 0 }
+        let old = known[part] ?? [], new = finds.map { Known(place: $0, moment: errand.moment, isFlash: errand.isFlash) }, isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
+        func isUnseen(_ k: Known, by others: [Known]) -> Bool { !k.isFlash && !others.contains { $0.isFlash && $0.place.isSame(as: k.place) } }
+        func isOld(_ k: Known) -> Bool { errand.cells?.share(within: k.place.outline) == 0 }
+        var sure = (new + old).filter(\.place.isSure), doubts = ((isSettled ? [] : new) + old.filter { !errand.isFlash || isOld($0) }).filter { !$0.place.isSure }
+        if isSettled || errand.isFlash && isComplete {
+            let denied = sure.filter { k in isSettled ? k.moment == errand.moment && isUnseen(k, by: old) : !isOld(k) && isUnseen(k, by: new) }
+            sure.removeAll { k in denied.contains { $0.place == k.place } }
+            doubts += denied.map { Known(place: $0.place.doubted, moment: $0.moment, isFlash: false) }
+        }
         var out: [Known] = []
-        for k in (new + old).filter(\.place.isSure) + doubts.filter({ !$0.place.isSure }) where !out.contains(where: { $0.place.isSame(as: k.place) }) { out.append(k) }
+        for k in sure + doubts where !out.contains(where: { $0.place.isSame(as: k.place) }) { out.append(k) }
         known[part] = out
         if isComplete { searched[Search(part: part, isFlash: errand.isFlash)] = errand.moment }
     }

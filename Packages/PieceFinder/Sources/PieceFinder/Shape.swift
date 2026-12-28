@@ -1,5 +1,6 @@
 import BrickParts
 import Foundation
+import Synchronization
 import simd
 
 /// The exact form of a part, and the ways it can lie on a table.
@@ -9,12 +10,18 @@ public struct Shape: Sendable {
         let turn: simd_quatf
         /// Share of throws that end up like this.
         public let chance: Float
-        let height: Float
+        /// How high its middle and its highest point are above the table.
+        let height: Float, top: Float
         /// Length and width of what it covers, in millimetres.
         let size: SIMD2<Float>
+        /// Share of its outline that runs neither along nor across.
+        var askew: Float = 0
     }
 
     public let title: String
+    /// Different for every shape, as long as the program runs.
+    let id: Int32
+    private static let count = Mutex<Int32>(0)
     let corners: [SIMD3<Float>]
     let colors: [Int32]
     /// Sharp edges, two points each.
@@ -26,7 +33,7 @@ public struct Shape: Sendable {
     let dents: [(at: SIMD3<Float>, up: SIMD3<Float>)]
     /// Direction each triangle faces.
     let normals: [SIMD3<Float>]
-    public let poses: [Pose]
+    public private(set) var poses: [Pose]
     /// Largest distance from the middle.
     let radius: Float
 
@@ -34,6 +41,7 @@ public struct Shape: Sendable {
         guard mesh.corners.count >= 12 else { return nil }
         let plain = mesh.edges.count / 2, mesh = mesh.withDents()
         self.title = title
+        id = Self.count.withLock { $0 += 1; return $0 }
         // Parts are thin-walled, so the middle of the surface is close to the centre of gravity.
         var sum = SIMD3<Float>.zero, total: Float = 0
         for k in stride(from: 0, to: mesh.corners.count, by: 3) {
@@ -60,6 +68,10 @@ public struct Shape: Sendable {
         }
         radius = corners.map { simd_length($0) }.max()!
         poses = Self.restingPoses(corners)
+        for k in poses.indices {
+            guard let v = PieceView(self, Placement(turn: poses[k].turn, at: SIMD3(0, 0, poses[k].height)), Overhead(focal: 660, distance: 300)) else { continue }
+            poses[k].askew = Float(v.outline.filter { min(abs($0.normal.x), abs($0.normal.y)) > 0.2 }.count) / Float(max(1, v.outline.count))
+        }
     }
 
     /// The faces of the convex hull that carry the centre of gravity.
@@ -90,15 +102,15 @@ public struct Shape: Sendable {
             let spare = Hull.margin(touching)
             guard spare > 0.05 else { continue }
             // How far the piece has to be lifted to tip over.
-            var low = SIMD2<Float>(repeating: .infinity), high = -low
-            for p in points { let q = turn.act(p); low = simd_min(low, SIMD2(q.x, q.y)); high = simd_max(high, SIMD2(q.x, q.y)) }
-            let room = high - low
-            found.append((Pose(turn: turn, chance: s.chance, height: depth, size: SIMD2(room.max(), room.min())), sqrt(spare * spare + depth * depth) - depth))
+            var low = SIMD3<Float>(repeating: .infinity), high = -low
+            for p in points { let q = turn.act(p); low = simd_min(low, q); high = simd_max(high, q) }
+            let room = SIMD2(high.x - low.x, high.y - low.y)
+            found.append((Pose(turn: turn, chance: s.chance, height: depth, top: depth + high.z, size: SIMD2(room.max(), room.min())), sqrt(spare * spare + depth * depth) - depth))
         }
         // Tiles on their thin edge fall over at the slightest touch. Axles and the like roll, but come to rest somewhere.
         let firm = min(0.35, 0.3 * (found.map(\.lift).max() ?? 0)), out = found.filter { $0.lift > firm }.map(\.pose)
         let all = max(1e-6, out.reduce(0) { $0 + $1.chance })
-        return out.map { Pose(turn: $0.turn, chance: $0.chance / all, height: $0.height, size: $0.size) }.filter { $0.chance > 0.012 }.sorted { $0.chance > $1.chance }.prefix(8).map { $0 }
+        return out.map { Pose(turn: $0.turn, chance: $0.chance / all, height: $0.height, top: $0.top, size: $0.size) }.filter { $0.chance > 0.012 }.sorted { $0.chance > $1.chance }.prefix(8).map { $0 }
     }
 
     /// Turns a direction to point at the table.
