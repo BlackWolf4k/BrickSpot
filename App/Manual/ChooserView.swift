@@ -52,6 +52,8 @@ private struct ChoiceTile: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2, reservesSpace: true)
         }
+        // Otherwise long names make the whole question wider.
+        .frame(width: 118)
         .contentShape(.rect)
         .onHover { isOver = $0 }
         .animation(.easeOut(duration: 0.1), value: isOver)

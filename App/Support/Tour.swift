@@ -29,6 +29,7 @@ enum Tour {
 
         func send(_ type: NSEvent.EventType) {
             let place = CGPoint(x: pointer.x * window.frame.width, y: (1 - pointer.y) * window.frame.height), onScreen = window.convertPoint(toScreen: place)
+            if let canvas = canvas(in: window.contentView) { canvas.feigned = canvas.convert(place, from: nil) }
             if type != .mouseMoved, let popover = NSApp.windows.first(where: { $0 != window && $0.isVisible && $0.frame.contains(onScreen) && $0.frame.width > 40 }) {
                 let inside = popover.convertPoint(fromScreen: onScreen)
                 if let e = NSEvent.mouseEvent(with: type, location: inside, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: popover.windowNumber,
@@ -42,7 +43,7 @@ enum Tour {
             switch type {
             case .mouseMoved: canvas.mouseMoved(with: event)
             case .leftMouseDown: canvas.mouseDown(with: event)
-            case .rightMouseUp: canvas.rightMouseUp(with: event)
+            case .rightMouseDown: canvas.rightMouseDown(with: event)
             default: canvas.mouseUp(with: event)
             }
         }
@@ -70,7 +71,7 @@ enum Tour {
             // next` to another piece of a drawing each time, `hover box` to another one in the parts boxes, and `hover nothing` off the page
             case "hover":
                 guard let canvas = canvas(in: window.contentView), let elements = model.reader?.pointer?.index.elements else { break }
-                if words.count < 2 || words[1] == "nothing" { canvas.mouseExited(with: NSEvent()); break }
+                if words.count < 2 || words[1] == "nothing" { canvas.feigned = CGPoint(x: -1, y: -1); canvas.mouseExited(with: NSEvent()); break }
                 let place = canvas.place { hit in
                     switch words[1] {
                     case "open": !hit.isCertain && model.reader?.element(of: hit) == nil && (words.count < 3 || hit.candidates.count == Int(words[2]))
@@ -92,7 +93,24 @@ enum Tour {
             case "click":
                 send(.leftMouseDown)
                 send(.leftMouseUp)
-            case "ask": send(.rightMouseUp)
+            case "ask": send(.rightMouseDown)
+            // `press 0.3 0.4` clicks there through the queue of events, as a mouse does, so that popovers notice it too; `press 0.3 0.4 2` double-clicks,
+            // `press 0.3 0.4 right` uses the other button, and `press answer` or `press answer 0 2` clicks the first answer to the question
+            case "press":
+                func popover() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0 != window && $0.className.contains("Popover") } }
+                if words.count > 1, words[1] == "answer" {
+                    guard let q = canvas(in: window.contentView)?.question, let f = q.window?.convertToScreen(q.convert(q.bounds, to: nil)) else { print("tour: no question"); break }
+                    let p = window.convertPoint(fromScreen: CGPoint(x: f.minX + 67, y: f.maxY - 95))
+                    pointer = CGPoint(x: p.x / window.frame.width, y: 1 - p.y / window.frame.height)
+                } else if words.count > 2 { pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5)) }
+                let place = CGPoint(x: pointer.x * window.frame.width, y: (1 - pointer.y) * window.frame.height), onScreen = window.convertPoint(toScreen: place), isRight = words.last == "right"
+                if let canvas = canvas(in: window.contentView) { canvas.feigned = canvas.convert(place, from: nil) }
+                for n in 1...Int(number(3, or: 1)) { for type in isRight ? [NSEvent.EventType.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
+                    let target = canvas(in: window.contentView)?.isAsking == true ? popover().flatMap { $0.frame.contains(onScreen) ? $0 : nil } ?? window : window
+                    if let e = NSEvent.mouseEvent(with: type, location: target.convertPoint(fromScreen: onScreen), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                                                  context: nil, eventNumber: 0, clickCount: n, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                    try? await Task.sleep(for: .milliseconds(50))
+                } }
             // `key 53` is Escape, 123 and 124 are the arrows.
             case "key":
                 let code = Int(number(1, or: 53)), character = code == 53 ? "\u{1B}" : code == 123 ? "\u{F702}" : "\u{F703}"
@@ -100,6 +118,10 @@ enum Tour {
                     if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                                                 characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code)) { window.sendEvent(e) }
                 }
+            // Whether the app is asking which piece something is, and which one is lit up in the manual
+            case "asks": print("tell: asks", canvas(in: window.contentView)?.isAsking ?? false, "popovers", NSApp.windows.count { $0.isVisible && $0.className.contains("Popover") }, "page", model.reader?.page ?? 0,
+                               "picked", model.target?.element.number ?? "nothing", "pointed", model.pointed.map(\.element.number),
+                               "pointer", String(format: "%.3f %.3f", pointer.x, pointer.y), "over", canvas(in: window.contentView)?.beneath.map { $0.identity != nil ? "a drawing" : "a box" } ?? "nothing")
             case "wrong": model.correctTarget()
             case "away": model.look(for: nil)
             case "import": model.importAgain()

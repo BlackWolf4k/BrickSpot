@@ -52,7 +52,16 @@ final class PageCanvas: NSView {
     private var tagging: Task<Void, Never>?
     private var pointing: Task<Void, Never>?
     private var sharpening: Task<Void, Never>?
+    /// The question which part a piece is, for as long as it is open.
     private var chooser: NSPopover?
+    /// Where the pointer was when the last question was closed, and when that was, in the time of events.
+    private var closing = (place: CGPoint.zero, time: TimeInterval.zero)
+    /// The question was answered, and the pointer still is where the answer was. Nobody has pointed at what lies underneath.
+    private var isParked = false
+    #if DEBUG
+    /// Where the pointer is said to be while a script drives the app.
+    var feigned: CGPoint?
+    #endif
 
     private var size: CGSize { reader.pages.pageSize }
 
@@ -141,12 +150,12 @@ final class PageCanvas: NSView {
 
     func show(page number: Int) {
         guard number != shown else { return }
+        chooser?.close()
         land()
         let old = shown
         shown = number
         clearHit()
         keepLit(nil)
-        chooser?.close()
         setAccessibilityLabel("Manual, \(reader.title(ofPage: number))")
 
         if old > 0, abs(number - old) == 1, zoom == 1, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let next = best(number)?.image, print.contents != nil {
@@ -250,7 +259,7 @@ final class PageCanvas: NSView {
         flying.removeFromSuperlayer()
         CATransaction.commit()
         sharpen()
-        if let window { track(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        track(mouse)
     }
 
     // MARK: Zoom
@@ -309,6 +318,7 @@ final class PageCanvas: NSView {
         default:
             switch event.charactersIgnoringModifiers {
             case " ": reader.turn(by: event.modifierFlags.contains(.shift) ? -1 : 1)
+            case "\u{1B}" where chooser != nil: chooser?.close()
             case "\u{1B}" where kept != nil: onPick(nil)
             default: super.keyDown(with: event)
             }
@@ -316,6 +326,14 @@ final class PageCanvas: NSView {
     }
 
     // MARK: Pointer
+
+    /// Where the pointer is, also if that is beside the view.
+    private var mouse: CGPoint {
+        #if DEBUG
+        if let feigned { return feigned }
+        #endif
+        return window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? CGPoint(x: -1, y: -1)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -341,6 +359,8 @@ final class PageCanvas: NSView {
     func track(_ p: CGPoint) {
         // The piece in question stays lit while the user chooses what it is.
         guard chooser == nil, bounds.contains(p), turning == nil else { return }
+        if isParked, hypot(p.x - closing.place.x, p.y - closing.place.y) < 20 { return }
+        isParked = false
         let found = pagePoint(p).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: 1.5 / max(1, zoom)) }
         if found != hit {
             hit = found
@@ -413,9 +433,19 @@ final class PageCanvas: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        guard !isSpent(event) else { return }
         pressed = convert(event.locationInWindow, from: nil)
         isDragging = false
+        isParked = false
         track(pressed!)
+    }
+
+    /// Whether a click has done all it should by closing the question which part a piece is. The second half of a double-click still belongs to it.
+    private func isSpent(_ press: NSEvent) -> Bool {
+        let p = convert(press.locationInWindow, from: nil), since = press.timestamp - closing.time
+        if chooser == nil, since > 0, since > NSEvent.doubleClickInterval || hypot(p.x - closing.place.x, p.y - closing.place.y) > 5 { return false }
+        chooser?.close()
+        return true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -439,7 +469,9 @@ final class PageCanvas: NSView {
         else if kept != nil { onPick(nil) }
     }
 
-    override func rightMouseUp(with event: NSEvent) {
+    override func rightMouseDown(with event: NSEvent) {
+        guard !isSpent(event) else { return }
+        isParked = false
         track(convert(event.locationInWindow, from: nil))
         if let hit { ask(about: hit) }
     }
@@ -454,24 +486,25 @@ final class PageCanvas: NSView {
         settled = doubt
         guard let about = doubt.hit, about.page == shown else { return }
         // Not in the middle of an update of the window.
-        Task { [weak self] in
-            self?.hit = about
-            self?.light()
-            self?.ask(about: about)
-        }
+        Task { [weak self] in self?.ask(about: about) }
     }
 
     /// Lets the user say which part a piece is. The printed parts boxes leave no doubt.
     private func ask(about hit: PiecePointer.Hit) {
         guard let r = rect(of: hit), let pointer = reader.pointer else { return }
         guard hit.identity != nil else { return pick(hit) }
-        stopTagging()
         chooser?.close()
+        isParked = false
+        self.hit = hit
+        light()
+        stopTagging()
         let popover = NSPopover()
+        // A click outside closes it.
         popover.behavior = .transient
         let content = NSHostingController(rootView: ChooserView(likely: hit.candidates.map { pointer.index.elements[$0] }, others: pointer.others(than: hit)) { [weak self, weak popover] element in
-            popover?.close()
             guard let self else { return }
+            isParked = true
+            popover?.close()
             reader.remember(element, for: hit)
             go(to: element, hit)
         })
@@ -492,6 +525,13 @@ final class PageCanvas: NSView {
 
 #if DEBUG
 extension PageCanvas {
+    /// Whether the user is being asked which part a piece is.
+    var isAsking: Bool { chooser != nil }
+    /// What the question looks like.
+    var question: NSView? { chooser?.contentViewController?.view }
+    /// What lies under the pointer, whether or not anybody pays attention to it.
+    var beneath: PiecePointer.Hit? { pagePoint(mouse).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: 1.5) } }
+
     /// The first point of the open page, going down line by line, where there is a piece like this.
     func place(of isMeant: (PiecePointer.Hit) -> Bool) -> CGPoint? {
         for y in stride(from: bounds.maxY - 4, to: 0, by: -5) { for x in stride(from: CGFloat(4), to: bounds.maxX, by: 5) {
@@ -504,12 +544,12 @@ extension PageCanvas {
 #endif
 
 extension PageCanvas: NSPopoverDelegate {
-    func popoverDidClose(_ notification: Notification) {
+    /// The question is over as soon as it begins to fade away. The click that did it is still on its way to the page.
+    func popoverWillClose(_ notification: Notification) {
         guard notification.object as? NSPopover === chooser else { return }
         chooser = nil
-        guard let window else { return }
-        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if bounds.contains(p) { track(p) } else { clearHit() }
+        closing = (mouse, ProcessInfo.processInfo.systemUptime)
+        if isParked || !bounds.contains(mouse) { clearHit() } else { track(mouse) }
     }
 }
 

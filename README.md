@@ -50,7 +50,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 
 \* While Calibrate is on, see "Settings".
 
-**In the drawings, only the pieces from the step's parts box can be pointed at and clicked**, and never more of a part than the box says. If the drawing does not tell which one it is, the matches of all it may be light up, dashed, and a click asks you. It offers only parts from that box. Your answer counts for every drawing that shows the piece.
+**In the drawings, only the pieces from the step's parts box can be pointed at and clicked**, and never more of a part than the box says. If the drawing does not tell which one it is, the matches of all it may be light up, dashed, and a click asks you. It offers only parts from that box, and a click anywhere else closes the question again. Your answer counts for every drawing that shows the piece.
 
 **A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same.
 
