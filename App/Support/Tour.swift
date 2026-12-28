@@ -185,6 +185,17 @@ enum Tour {
             case "report": model.spotter.report(at: SIMD2(Float(number(1, or: 0.5)), Float(number(2, or: 0.5))))
             case "deny": if let l = model.spotter.lights.dropFirst(Int(number(1, or: 0))).first { model.spotter.reject(l) }
             case "undo": model.spotter.withdrawReport()
+            // Saves the table as the button does, if that is possible, and tells how it goes until nothing changes any more: `save 5`
+            case "save":
+                let s = model.spotter, start = ContinuousClock.now
+                var last = ""
+                func tell() {
+                    let new = "marks \(s.markCount) can save \(s.canSave) saving \(s.saving)"
+                    if new != last { print("tell: \(new) after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds]))); last = new }
+                }
+                tell()
+                s.save()
+                while start.duration(to: .now) < .seconds(number(1, or: 5)) { tell(); try? await Task.sleep(for: .milliseconds(5)) }
             case "reject": model.spotter.rejectTaken()
             case "wait": try? await Task.sleep(for: .seconds(number(1, or: 0.5)))
             case "speed":

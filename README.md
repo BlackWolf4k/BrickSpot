@@ -36,6 +36,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 | say that a light is right | take the piece, or double-click the light* |
 | say that a light is wrong | right-click it and choose "Wrong Piece"* |
 | say that a brick was missed | double-click the brick* |
+| keep the table with everything you marked | the Save button above the live picture, or ⌘S* |
 | turn pages | arrow keys, space bar, two-finger swipe, mouse wheel, or a click at the left or right edge |
 | jump | slider at the bottom edge, ⌘↑ for the first step, ⌘L for the parts list |
 | zoom | pinch, or ⌘+ and ⌘−; ⌘0 fits the page to the window |
@@ -58,7 +59,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 ### Settings
 
 - **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
-- **Calibrate** lets you say with clicks whether lights are right, wrong or missing. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. See "What is collected".
+- **Calibrate** lets you say with clicks whether lights are right, wrong or missing. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. When you have gone through the lights and marked what was wrong or missed, save the table: tables you have checked yourself are what the search learns most from. See "What is collected".
 
 ## How a piece is found
 
@@ -113,10 +114,11 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 ```
 
 - `host` is what you would type after `sftp`. The connection has to work without a password, because BrickSpot uses the `ssh` of macOS with your own settings. macOS may ask once whether BrickSpot may use the local network.
-- `path` is a folder that exists already. BrickSpot makes the folders `reports` and `recordings` in it.
+- `path` is a folder that exists already. BrickSpot makes the folders `gold`, `reports` and `recordings` in it.
 - Everything goes there straight from memory. No picture is written to the disk of this Mac.
 - While Calibrate is on, every report comes with a clip: 9 seconds before it and 5 after. The film of the last 20 seconds is only kept in memory.
-- The folder is a ring: when it is full, the oldest files make room for new ones. A fifth of the space is for `reports`, the rest for `recordings`, so that long recordings never push out what you said.
+- `gold` holds the tables you saved: the live picture, the last photo with flash if there is one, and a `.json` file with every mark, which says what lies where, what was missed and which lights were wrong. `…_marked.jpg` shows the marks in the picture, so that you can look through them. Saving takes no extra photo. These tables are never thrown away. To take one back, delete its files.
+- The rest is a ring: when it is full, the oldest files make room for new ones. A fifth of what `gold` leaves is for `reports`, the rest for `recordings`, so that long recordings never push out what you said.
 - If the NAS sleeps, the files wait in memory, and BrickSpot tries again. When you quit, it disappears at once, but only ends when everything is there, or after a minute.
 - The file is not part of the git repository.
 

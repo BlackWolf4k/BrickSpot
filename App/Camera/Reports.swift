@@ -58,12 +58,28 @@ actor ReportBook {
     }
 }
 
+extension ReportBook {
+    /// Keeps a table that the user has checked: its pictures, one with the marks on it for people to look at, and what is where. If the same table
+    /// is saved once more, that takes the place of the first.
+    func keep(_ table: CheckedTable, as name: String, photos: [String: Photo]) async {
+        guard let depot = Storage.depot, let marks = table.data else { return }
+        for (ending, photo) in photos { if let data = photo.jpeg { await depot.keep(data, as: "\(name)_\(ending).jpg", on: .gold) } }
+        if let data = photos["live"].flatMap(table.drawn)?.jpeg { await depot.keep(data, as: "\(name)_marked.jpg", on: .gold) }
+        // This comes last, because it is worth nothing without its pictures.
+        await depot.keep(marks, as: "\(name).json", on: .gold)
+    }
+}
+
 extension Photo {
     /// As a file, in memory.
-    nonisolated var jpeg: Data? {
+    nonisolated var jpeg: Data? { image()?.jpeg }
+}
+
+extension CGImage {
+    nonisolated fileprivate var jpeg: Data? {
         let data = NSMutableData()
-        guard let image = image(), let out = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        guard let out = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(out, self, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
         return CGImageDestinationFinalize(out) ? data as Data : nil
     }
 }

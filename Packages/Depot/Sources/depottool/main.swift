@@ -10,7 +10,7 @@ func say(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 guard args.count >= 2, let place = Depot.Place(contentsOf: URL(fileURLWithPath: args[0])) else {
     say("""
     usage: depottool <storage.json> <command> …
-      list [reports|recordings]      what is there, oldest first
+      list [gold|reports|recordings] what is there, oldest first
       get <shelf> <file>             to the standard output
       put <shelf> <file>             from the standard input
       send <shelf> [-dated] <file>…  copies local files, and reads each one back to compare it; their dates may go in front of their names

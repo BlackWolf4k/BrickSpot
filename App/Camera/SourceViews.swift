@@ -98,9 +98,11 @@ struct SampleSwitch: View {
             ViewThatFits(in: .horizontal) {
                 Text("Sample \(number) of \(count)")
                 Text("\(number) / \(count)")
+                Text("\(number)")
             }
             .monospacedDigit()
             .lineLimit(1)
+            .layoutPriority(1)
             Button { spotter.showSample(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next sample")
         }
         .buttonStyle(.borderless)

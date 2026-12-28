@@ -32,7 +32,12 @@ public struct Place: Sendable, Equatable {
 public struct TableMemory: Sendable {
     private struct Known: Sendable { var place: Place; let moment: Int, isFlash: Bool }
     private struct Search: Hashable { let part: Int, isFlash: Bool }
-    private struct Answer: Sendable { let number: Int, part: Int, isThere: Bool, moment: Int; var place: Place }
+    private struct Answer: Sendable {
+        let number: Int, part: Int, isThere: Bool, moment: Int
+        /// Where somebody pointed.
+        let point: SIMD2<Float>
+        var place: Place, isExact: Bool
+    }
 
     /// What the table looked like whenever something was learnt.
     private var moments: [Int: Glance] = [:]
@@ -136,17 +141,43 @@ public struct TableMemory: Sendable {
     public mutating func tell(_ place: Place, of part: Int, isThere: Bool, now: Glance) -> Int {
         answers.removeAll { $0.part == part && $0.place.isSame(as: place) }
         lastAnswer += 1
-        answers.append(Answer(number: lastAnswer, part: part, isThere: isThere, moment: add(now), place: place))
+        // The search has found the outline of a light. That of a piece it has missed still has to be found.
+        answers.append(Answer(number: lastAnswer, part: part, isThere: isThere, moment: add(now), point: place.middle, place: place, isExact: place.wasSure != nil))
         return lastAnswer
     }
 
     /// Where exactly the piece lies that was pointed out.
-    public mutating func correct(_ answer: Int, to place: Place) { if let i = answers.firstIndex(where: { $0.number == answer }) { answers[i].place = place } }
+    public mutating func correct(_ answer: Int, to place: Place) {
+        guard let i = answers.firstIndex(where: { $0.number == answer }) else { return }
+        answers[i].place = place
+        answers[i].isExact = true
+    }
 
     public mutating func takeBack(_ answer: Int) { answers.removeAll { $0.number == answer } }
 
     /// Whether somebody has said that the part is there.
     public func isConfirmed(_ place: Place, of part: Int) -> Bool { answers.contains { $0.part == part && $0.isThere && $0.place.isSame(as: place) } }
+
+    /// How much has been said that still holds, because nothing has changed at its place.
+    public func answerCount(now: Glance) -> Int {
+        var seen = Changes(now: now, moments)
+        return answers.count { seen.isUntouched($0.place, since: $0.moment) }
+    }
+
+    /// Everything that has been said about the table and still holds, for each part, together with the lights that nobody has said anything about.
+    /// Those of `parts` are included in any case. `size` is that of the pictures.
+    public func marks(with parts: [Int], now: Glance, in size: SIMD2<Float>) -> [(part: Int, marks: [CheckedTable.Mark])] {
+        var seen = Changes(now: now, moments)
+        let valid = answers.filter { seen.isUntouched($0.place, since: $0.moment) }
+        return Set(valid.map(\.part) + parts).sorted().compactMap { part in
+            let said = valid.filter { $0.part == part }
+            let left = places(of: part, &seen).worthShowing.filter { p in !said.contains { $0.place.isSame(as: p) } }
+            let marks = said.map { a in
+                CheckedTable.Mark(!a.isThere ? .wrong : a.place.wasSure == nil ? .missed : .right, at: a.point, outline: a.isExact ? a.place.outline : [], wasSure: a.place.wasSure, in: size)
+            } + left.map { CheckedTable.Mark(.lit, at: $0.middle, outline: $0.outline, wasSure: $0.wasSure, in: size) }
+            return marks.isEmpty ? nil : (part, marks)
+        }
+    }
 
     // MARK: Details
 

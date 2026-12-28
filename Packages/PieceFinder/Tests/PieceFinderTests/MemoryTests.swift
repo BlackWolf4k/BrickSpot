@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import simd
 @testable import PieceFinder
@@ -107,6 +108,42 @@ import simd
         // A search in room light, though, leaves something for the flash to do.
         try learn(&memory, [place(a)], of: 2)
         #expect(memory.errand(for: 2, isFlash: true) != nil)
+    }
+
+    /// What goes into a table that somebody has checked: all they said, the lights they left alone, and nothing that has changed since.
+    @Test func checkedTablesHoldAllMarks() throws {
+        var memory = TableMemory()
+        let now = table([a, b, c]), size = SIMD2<Float>(640, 480), d = SIMD2(100, 400)
+        func marks(_ now: Glance, with parts: [Int] = []) -> [CheckedTable.Mark] { memory.marks(with: parts, now: now, in: size).first?.marks ?? [] }
+        memory.begin(now)
+        try learn(&memory, [place(a), place(b), place(d)], of: 1)
+        #expect(marks(now).isEmpty && memory.answerCount(now: now) == 0)
+        #expect(marks(now, with: [1]).map(\.kind) == [.lit, .lit, .lit])
+        // One light is right, one is wrong, one is left alone, and a piece was missed.
+        _ = memory.tell(place(a), of: 1, isThere: true, now: now)
+        _ = memory.tell(place(b), of: 1, isThere: false, now: now)
+        let pointed = SIMD2<Float>(505, 410), answer = memory.tell(Place(isSure: true, outline: place(c).outline, middle: pointed / size, wasSure: nil), of: 1, isThere: true, now: now)
+        #expect(marks(now).map(\.kind) == [.right, .wrong, .missed, .lit] && memory.answerCount(now: now) == 3)
+        #expect(marks(now)[2].outline.isEmpty && marks(now)[2].wasSure == nil && marks(now)[0].outline.count == 4 && marks(now)[0].wasSure == true)
+        // Once its outline is known, it still counts where somebody pointed.
+        memory.correct(answer, to: Place(isSure: true, outline: place(c).outline, middle: place(c).middle, wasSure: nil))
+        #expect(marks(now)[2].outline.count == 4 && SIMD2(marks(now)[2].x, marks(now)[2].y) == SIMD2(505, 410))
+        // The piece that was missed is taken away.
+        #expect(marks(table([a, b])).map(\.kind) == [.right, .wrong, .lit])
+        memory.takeBack(answer)
+        #expect(marks(now).map(\.kind) == [.right, .wrong, .lit])
+
+        // To a file and back.
+        let camera = TableCamera(focal: 1442, center: SIMD2(960, 720), up: simd_normalize(SIMD3(0.01, -0.02, -1)), distance: 394.25)
+        var cells = [Bool](repeating: false, count: Glance.columns * Glance.rows)
+        cells[70] = true
+        let checked = CheckedTable(time: .now, camera: camera, pieces: [.init(element: "6514005", name: "Clear orange plate 1 × 2", marks: marks(now))], changedSinceFlash: cells)
+        let file = try #require(checked.data)
+        #expect(try CheckedTable(from: file) == checked)
+        #expect(checked.changedSinceFlash == [70])
+        // The picture with the marks on it differs from the one without.
+        let photo = Photo(width: 640, height: 480, pixels: .init(repeating: SIMD4(210, 210, 210, 255), count: 640 * 480)), drawn = try #require(checked.drawn(on: photo).flatMap { Photo($0) })
+        #expect(drawn.width == 640 && drawn.height == 480 && drawn.pixels[100 * 640 + 80] != photo.pixels[0] && drawn.pixels[300 * 640 + 320] == photo.pixels[0])
     }
 
     /// While pieces are taken, one photo with flash serves many pages.

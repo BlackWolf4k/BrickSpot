@@ -169,7 +169,7 @@ private struct SearchStatus: View {
     /// What a click or two would do.
     private func hint(isLit: Bool) -> String {
         if !isPicked { return !isLit && spotter.canLookCloser ? "Click the piece, and the flash takes a closer look." : "Click the piece to keep it lit." }
-        return isLit ? "Double-click a light if it is right, right-click it if it is wrong. Double-click any brick that was missed." : "Can you see it? Double-click it, and BrickSpot notes what it missed."
+        return isLit ? "Double-click a light if it is right, right-click it if it is wrong. Double-click any brick that was missed. Then save the table." : "Can you see it? Double-click it, and BrickSpot notes what it missed."
     }
 
     @ViewBuilder private func result(_ lit: [Spotter.Light]) -> some View {

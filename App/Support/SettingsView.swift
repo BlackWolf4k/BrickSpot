@@ -12,7 +12,7 @@ struct SettingsView: View {
             Section {
                 Toggle(isOn: $spotter.isCalibrating) {
                     Text("Calibrate")
-                    Text("Double-click a light in the live picture if it is right, or a brick that was missed. Right-click a light if it is wrong.")
+                    Text("Double-click a light in the live picture if it is right, or a brick that was missed. Right-click a light if it is wrong. Then save the table, because the search learns most from those.")
                 }
                 .toggleStyle(.checkbox)
             } header: { Text("Help the search to get better") } footer: {
@@ -81,6 +81,6 @@ private struct StorageNote: View {
         if state.problem != nil { return kept + ". It can't be reached right now." + waiting }
         guard let used = state.used else { return kept + ". Connecting to it…" }
         let part = (Double(used) / 1e9).formatted(.number.precision(.fractionLength(1)))
-        return kept + ": \(part) of \(depot.place.gigabytes.formatted()) GB used." + waiting + " When it is full, the oldest make room for new ones."
+        return kept + ": \(part) of \(depot.place.gigabytes.formatted()) GB used." + waiting + " When it is full, the oldest make room for new ones. The tables you save stay for good."
     }
 }

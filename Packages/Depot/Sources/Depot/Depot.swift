@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where BrickSpot keeps what it collects: a folder on another computer, used as a ring. Once a shelf is full, its oldest files make room for new
-/// ones.
+/// ones. Only what the user has checked stays for good.
 ///
 /// Everything waits in memory until it is there. A computer that sleeps, or a network that is gone, only delays it.
 public actor Depot {
@@ -24,12 +24,15 @@ public actor Depot {
 
     /// Shelves fill up on their own, so that clips, which are large, never push out what the user said, which is small.
     public enum Shelf: String, CaseIterable, Sendable {
+        /// Tables that the user has gone through and saved. Nobody can make them again, so they are never thrown away.
+        case gold
         /// What the user said about the lights, with the pictures of that moment.
         case reports
         /// Pictures and clips of the table, to test the search with.
         case recordings
 
-        var share: Double { switch self { case .reports: 0.2; case .recordings: 0.8 } }
+        /// How much it may fill of what the gold leaves; nothing if it keeps everything.
+        var share: Double? { switch self { case .gold: nil; case .reports: 0.2; case .recordings: 0.8 } }
     }
 
     /// How it is going, for whoever wants to show it.
@@ -73,7 +76,7 @@ public actor Depot {
     /// Puts something on a shelf, as soon as that is possible. `isMore` adds to the end of a file instead.
     public func keep(_ data: Data, as name: String, on shelf: Shelf, isMore: Bool = false) {
         queue.append(Parcel(shelf: shelf, name: name, data: data, isMore: isMore))
-        while queue.reduce(0, { $0 + $1.data.count }) > Self.patience, let i = queue.dropFirst().firstIndex(where: { $0.shelf == .recordings }) ?? queue.dropFirst().firstIndex(where: { !$0.isMore }) { queue.remove(at: i) }
+        while queue.reduce(0, { $0 + $1.data.count }) > Self.patience, let i = queue.dropFirst().firstIndex(where: { $0.shelf == .recordings }) ?? queue.dropFirst().firstIndex(where: { !$0.isMore && $0.shelf != .gold }) { queue.remove(at: i) }
         state.waiting = queue.count
         start()
     }
@@ -135,9 +138,11 @@ public actor Depot {
 
     // MARK: The ring
 
-    private var used: Int64 { stock.values.joined().reduce(0) { $0 + $1.size } }
+    private var used: Int64 { Shelf.allCases.reduce(0) { $0 + size(of: $1) } }
 
-    private func limit(of shelf: Shelf) -> Int64 { Int64(place.gigabytes * 1e9 * shelf.share) }
+    private func size(of shelf: Shelf) -> Int64 { stock[shelf]?.reduce(0) { $0 + $1.size } ?? 0 }
+
+    private func limit(of shelf: Shelf) -> Int64? { shelf.share.map { Int64(max(0, place.gigabytes * 1e9 - Double(size(of: .gold))) * $0) } }
 
     private func look() async throws {
         for shelf in Shelf.allCases {
@@ -150,8 +155,9 @@ public actor Depot {
 
     /// Lists of what was said stay, because they are tiny.
     private func makeRoom(for size: Int64, on shelf: Shelf) async throws {
+        guard let limit = limit(of: shelf) else { return }
         var files = stock[shelf] ?? [], sum = files.reduce(0) { $0 + $1.size }
-        while sum + size > limit(of: shelf), let i = files.firstIndex(where: { !$0.name.hasSuffix(".jsonl") }) {
+        while sum + size > limit, let i = files.firstIndex(where: { !$0.name.hasSuffix(".jsonl") }) {
             let old = files.remove(at: i)
             // Somebody else may have been faster.
             do { try await folder.remove("\(shelf.rawValue)/\(old.name)") } catch RemoteFolder.Problem.refused { }

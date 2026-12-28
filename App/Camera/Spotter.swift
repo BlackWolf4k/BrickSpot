@@ -53,6 +53,10 @@ final class Spotter {
     /// How many of the parts that the open page needs have been found on the table.
     struct Progress: Equatable { var found = 0, total = 0, isDone = false }
 
+    /// What has become of the table that the user has saved: it is on its way, it has to wait for a storage that cannot be reached, or it is there
+    /// and nothing new has been said since.
+    enum Saving { case no, underway, late, done }
+
     /// What the user has just reported, and may take back.
     struct Note: Hashable {
         let kind: Report.Kind
@@ -64,6 +68,9 @@ final class Spotter {
     let camera = CameraLink()
     private(set) var progress = Progress()
     private(set) var note: Note?
+    /// How much the user has said about the table as it lies, and how far the table that they saved has come.
+    private(set) var markCount = 0
+    private(set) var saving = Saving.no
     /// The piece that was picked in the manual, and the one that the pointer rests on, which comes first for that long.
     private(set) var picked: Quest?
     private(set) var pointed: Quest?
@@ -108,6 +115,13 @@ final class Spotter {
         }
     }
 
+    /// Whether there is something that the user can vouch for: marks of theirs, or lights that they have seen.
+    var canSave: Bool {
+        isCalibrating && Storage.depot != nil && camera.state == .live && obstacle == nil && [.no, .late].contains(saving) && (markCount > 0 || picked?.lights.contains { $0.state != .taken } == true)
+    }
+
+    /// All parts of the set, by their numbers in the manual.
+    @ObservationIgnored private var elements: [Int: ManualIndex.Element] = [:]
     /// What the open page needs.
     @ObservationIgnored private var needs: [ManualIndex.Need] = []
     /// When the last page was turned, and whether that was so soon after the one before that nobody can have read it.
@@ -140,6 +154,8 @@ final class Spotter {
     @ObservationIgnored private var beforeTaking: Seen?
     /// Pieces that were picked up a short time ago.
     @ObservationIgnored private var pickups: [Pickup] = []
+    /// Grows whenever there is something new to save.
+    @ObservationIgnored private var edition = 0
     /// A clip that is still being filmed.
     @ObservationIgnored private var clip: (name: String, camera: LiveCamera, end: Task<Void, Never>)?
     /// Hands over what was said, one thing after the other, because a report may take back the one before it.
@@ -169,6 +185,7 @@ final class Spotter {
     /// Works out the shapes of all parts of a set, and starts watching the table for them.
     func prepare(_ elements: [ManualIndex.Element]) {
         let kit = elements.map { ($0.id, $0.number, $0.quantity) }
+        self.elements = Dictionary(elements.map { ($0.id, $0) }) { a, _ in a }
         forgetTable()
         finder = Task(priority: .userInitiated) { await Self.finder(kit) }
         wake()
@@ -200,6 +217,7 @@ final class Spotter {
         new.isPicked = true
         picked = new
         pointed = nil
+        hasNews()
         // What is known already shows at once.
         show(new)
         new.phase = sureCount(new) >= new.left ? .done : .looking
@@ -380,6 +398,7 @@ final class Spotter {
         guard !Task.isCancelled else { return false }
         memory.begin(glance)
         seen = s
+        hasNews()
         if s.views.isEmpty { obstacle = s.isDark ? .dark : .empty } else { isInSight() }
         count()
         return true
@@ -785,6 +804,8 @@ final class Spotter {
     private func count() {
         guard let now = camera.glance ?? seen?.glance else { return }
         progress.found = memory.count(of: needs.map(\.element), now: now)
+        let marks = memory.answerCount(now: now)
+        if marks != markCount { markCount = marks }
     }
 
     /// Shows what has been learnt in the meantime.
@@ -859,6 +880,8 @@ final class Spotter {
         let sure = Place(isSure: true, outline: place.outline, middle: place.middle, wasSure: place.wasSure)
         let answer = memory.tell(sure, of: part, isThere: isThere, now: now), new = Note(kind: kind, place: place.middle, answer: answer)
         note = new
+        hasNews()
+        count()
         Task {
             try? await Task.sleep(for: .seconds(6))
             if note == new { note = nil }
@@ -873,6 +896,8 @@ final class Spotter {
         memory.takeBack(note.answer)
         record(.withdrawn, at: note.place, wasSure: nil, s)
         self.note = nil
+        hasNews()
+        count()
         if let picked { show(picked) }
     }
 
@@ -910,6 +935,34 @@ final class Spotter {
         }
     }
 
+    // MARK: Tables that the user has checked
+
+    /// Keeps the table with everything that is marked on it, for good. The search learns more from it than from single reports.
+    func save() {
+        guard canSave, let depot = Storage.depot, let s = seen, let v = s.views.first else { return }
+        let marks = memory.marks(with: [picked?.element?.id].compactMap(\.self), now: s.glance, in: v.size)
+        let pieces = marks.compactMap { m in elements[m.part].map { CheckedTable.Piece(element: $0.number, name: $0.name, marks: m.marks) } }
+        guard !pieces.isEmpty else { return }
+        let table = CheckedTable(time: s.time, camera: v.look.scene.camera, pieces: pieces, changedSinceFlash: s.photo.map { s.glance.changes(since: $0.glance) })
+        let name = Storage.name(at: s.time), photos = Self.pictures(s.views), current = edition
+        saving = .underway
+        hand { await ReportBook.shared.keep(table, as: name, photos: photos) }
+        let packing = sending
+        Task {
+            await packing?.value
+            while await !depot.finish(within: .seconds(15)) { if saving == .underway { saving = .late } }
+            saving = current == edition ? .done : .no
+        }
+    }
+
+    /// The table that was saved last is no longer all there is to say.
+    private func hasNews() {
+        edition += 1
+        if saving == .done { saving = .no }
+    }
+
+    private static func pictures(_ views: [View]) -> [String: Photo] { Dictionary(views.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a } }
+
     /// What there is to say about a place of a piece, and the pictures of that moment.
     private func report(_ kind: Report.Kind, of q: Quest, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) -> (Report, photos: [String: Photo])? {
         guard let element = q.element, let size = s.views.first?.size else { return nil }
@@ -918,7 +971,7 @@ final class Spotter {
                             pictures: Storage.name(at: s.time),
                             camera: camera.map { [$0.distance, $0.up.x, $0.up.y, $0.up.z] })
         // An older photo no longer shows everything as it is now.
-        return (report, Dictionary(s.views.filter { !s.glance.changes(since: $0.glance).contains(true) }.map { ($0.isFlash ? "flash" : "live", $0.picture) }) { a, _ in a })
+        return (report, Self.pictures(s.views.filter { !s.glance.changes(since: $0.glance).contains(true) }))
     }
 
     // MARK: Away from the main thread

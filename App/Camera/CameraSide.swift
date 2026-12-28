@@ -16,6 +16,7 @@ struct CameraSide: View {
                     HStack {
                         if let sample = camera.sample { SampleSwitch(spotter: spotter, number: sample.number, count: sample.count) }
                         Spacer()
+                        if spotter.isCalibrating { SaveButton(spotter: spotter) }
                         SourceMenu(spotter: spotter)
                     }
                     .frame(height: Plan.bar)
@@ -81,6 +82,64 @@ private struct TablePicture: View {
         .clipShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Live picture of the table")
+    }
+}
+
+/// Keeps the table with everything that is marked on it. It is only there while calibrating.
+private struct SaveButton: View {
+    let spotter: Spotter
+
+    var body: some View {
+        // Marks that are not saved yet should catch the eye.
+        if spotter.canSave, spotter.markCount > 0 { button.buttonStyle(.glassProminent).tint(Theme.highlight) } else { button.buttonStyle(.glass) }
+    }
+
+    private var button: some View {
+        Button { spotter.save() } label: {
+            HStack(spacing: 6) {
+                switch spotter.saving {
+                case .no:
+                    Image(systemName: "square.and.arrow.down")
+                    ViewThatFits(in: .horizontal) {
+                        if spotter.markCount > 0 { Text(spotter.markCount == 1 ? "Save 1 Mark" : "Save \(spotter.markCount) Marks") }
+                        Text("Save")
+                        // In the narrowest window, the symbol has to do.
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                case .underway:
+                    ProgressView().controlSize(.small)
+                    Text("Saving…")
+                case .late:
+                    Image(systemName: "clock")
+                    ViewThatFits(in: .horizontal) {
+                        Text("Waiting for the Storage…")
+                        Text("Waiting…")
+                    }
+                case .done:
+                    Image(systemName: "checkmark")
+                    Text("Saved")
+                }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+        }
+        .accessibilityLabel("Save")
+        .buttonBorderShape(.capsule)
+        .keyboardShortcut("s")
+        // Good news should not look greyed out.
+        .disabled(!spotter.canSave && spotter.saving != .done)
+        .help(help)
+    }
+
+    private var help: String {
+        if Storage.depot == nil { return "No storage is set up to save to. The README says how to do that." }
+        return switch spotter.saving {
+        case .no, .underway: "Keeps this picture with every brick you marked as right, missed or wrong. The search learns most from these."
+        case .late: "The storage can't be reached right now. The table is sent as soon as it is back."
+        case .done: "This table is on your storage. After more marks, you can save it again."
+        }
     }
 }
 

@@ -59,6 +59,22 @@ import Testing
         withExtendedLifetime(room) {}
     }
 
+    /// What the user has checked stays, however full it gets, and the other shelves have to do with less.
+    @Test func goldStays() async throws {
+        let room = try Room(), place = Depot.Place(host: "", path: room.path, gigabytes: 0.000_010)
+        let depot = Depot(place, folder: RemoteFolder(command: Self.server, path: room.path))
+        for k in 0..<5 { await depot.keep(Self.noise(1000), as: "g\(k)", on: .gold) }
+        // 5,000 bytes are left: 4,000 of them for recordings.
+        for k in 0..<3 { await depot.keep(Self.noise(2000), as: "c\(k)", on: .recordings) }
+        for k in 5..<12 { await depot.keep(Self.noise(1000), as: "g\(k)", on: .gold) }
+        // Now nothing is left for anything else but the newest.
+        await depot.keep(Self.noise(10), as: "c3", on: .recordings)
+        #expect(await depot.finish(within: .seconds(20)))
+        #expect(try await depot.files(on: .gold).count == 12)
+        #expect(try await depot.files(on: .recordings).map(\.name) == ["c3"])
+        withExtendedLifetime(room) {}
+    }
+
     /// A line that only got there in part before the connection broke is not there twice in the end.
     @Test func brokenLinesAreMended() async throws {
         let room = try Room(), script = room.url.appending(path: "server.sh"), once = room.url.appending(path: "once"), shelf = room.url.appending(path: "shelf")
