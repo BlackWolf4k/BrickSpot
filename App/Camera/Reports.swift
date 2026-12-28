@@ -4,10 +4,12 @@ import ImageIO
 import PieceFinder
 import UniformTypeIdentifiers
 
-/// What the user says about the search: that a light is right or wrong, that a piece was missed, or, by picking it up, that it was found.
+/// What the user says about the search: that a light is right or wrong, that a piece was missed, or, by taking it away, that it was found.
 nonisolated struct Report: Codable, Sendable {
     enum Kind: String, Codable {
         case right, wrong, missed, taken
+        /// It was picked up, but then it lay on the table again. That says nothing about the light.
+        case moved
         /// The report before it, about the same place, was a slip.
         case withdrawn
     }
@@ -22,6 +24,8 @@ nonisolated struct Report: Codable, Sendable {
     var wasSure: Bool?
     /// The pictures of that moment are called `<pictures>_live.jpg` and, if the flash was used, `<pictures>_flash.jpg`.
     var pictures: String?
+    /// What happened before and after it, among the recordings.
+    var clip: String?
     /// How the camera stood: distance in millimetres, and which way is up.
     let camera: [Float]?
 }

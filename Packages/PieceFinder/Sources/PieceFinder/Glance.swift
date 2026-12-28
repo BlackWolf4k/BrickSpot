@@ -51,13 +51,7 @@ public struct Glance: Sendable, Equatable {
     /// The cells whose middle lies within an outline given in the unit square; if it is smaller than a cell, the one below its middle.
     fileprivate static func cells(within outline: [SIMD2<Float>]) -> [Int] {
         var out: [Int] = []
-        for j in 0..<rows { for i in 0..<columns {
-            // Even-odd rule.
-            let p = SIMD2((Float(i) + 0.5) / Float(columns), (Float(j) + 0.5) / Float(rows))
-            var isIn = false, b = outline[outline.count - 1]
-            for a in outline { if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isIn.toggle() }; b = a }
-            if isIn { out.append(j * columns + i) }
-        } }
+        for j in 0..<rows { for i in 0..<columns where Contour.contains(outline, SIMD2((Float(i) + 0.5) / Float(columns), (Float(j) + 0.5) / Float(rows))) { out.append(j * columns + i) } }
         guard out.isEmpty else { return out }
         let m = outline.reduce(.zero, +) / Float(outline.count)
         return [min(rows - 1, max(0, Int(m.y * Float(rows)))) * columns + min(columns - 1, max(0, Int(m.x * Float(columns))))]
@@ -71,6 +65,15 @@ extension Array where Element == Bool {
         let cells = Glance.cells(within: outline)
         return Float(cells.count { self[$0] }) / Float(cells.count)
     }
+
+    /// Whether the cell at a place is set, which is a share of the picture.
+    func isSet(at p: SIMD2<Float>) -> Bool {
+        let x = Int(p.x * Float(Glance.columns)), y = Int(p.y * Float(Glance.rows))
+        return p.x >= 0 && p.y >= 0 && x < Glance.columns && y < Glance.rows && self[y * Glance.columns + x]
+    }
+
+    /// Whether so much has changed within an outline that something else lies there now.
+    public func isOther(within outline: [SIMD2<Float>]) -> Bool { share(within: outline) > 0.4 }
 
     /// Share of all cells that are set and lie in none of the outlines.
     public func share(outside outlines: [[SIMD2<Float>]]) -> Float {

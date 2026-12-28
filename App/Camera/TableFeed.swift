@@ -79,6 +79,15 @@ nonisolated final class SampleFeed: TableFeed, @unchecked Sendable {
         if let new = context.makeImage() { replace(new) }
     }
 
+    /// Puts whatever lies in one place somewhere else; both are shares of the picture.
+    func move(_ from: CGRect, to middle: CGPoint) {
+        guard let image = layer.contents.map({ $0 as! CGImage }) else { return }
+        let w = CGFloat(image.width), h = CGFloat(image.height), part = CGRect(x: from.minX * w, y: from.minY * h, width: from.width * w, height: from.height * h).integral
+        guard let piece = image.cropping(to: part) else { return }
+        paint(from, CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
+        edit { CIImage(cgImage: piece).transformed(by: CGAffineTransform(translationX: middle.x * w - part.width / 2, y: (1 - middle.y) * h - part.height / 2)).composited(over: $0) }
+    }
+
     /// Changes the whole live picture, as if the camera had been moved or paused.
     func edit(_ change: (CIImage) -> CIImage) {
         guard let image = layer.contents.map({ CIImage(cgImage: $0 as! CGImage) }) else { return }

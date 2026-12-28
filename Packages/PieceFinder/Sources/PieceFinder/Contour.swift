@@ -34,6 +34,17 @@ enum Contour {
         return out.sorted { abs(area($0)) > abs(area($1)) }
     }
 
+    /// Whether a line around something runs around `p`, by the even-odd rule.
+    static func contains(_ line: [SIMD2<Float>], _ p: SIMD2<Float>) -> Bool {
+        guard var b = line.last else { return false }
+        var isIn = false
+        for a in line {
+            if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isIn.toggle() }
+            b = a
+        }
+        return isIn
+    }
+
     static func area(_ p: [SIMD2<Float>]) -> Float {
         p.indices.reduce(0) { s, i in let a = p[i], b = p[(i + 1) % p.count]; return s + (a.x * b.y - b.x * a.y) / 2 }
     }

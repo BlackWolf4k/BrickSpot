@@ -99,7 +99,7 @@ enum Tour {
                 print("settled: page", model.reader?.page ?? 0, model.spotter.progress, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "tell":
                 let s = model.spotter
-                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "light", s.shining, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
+                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "light", s.shining, "known", s.isKnown, "taken", s.takenCount, "reports", s.reported, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
             case "rate":
                 guard let camera = model.spotter.camera.feed as? LiveCamera else { break }
                 func work() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
@@ -125,8 +125,12 @@ enum Tour {
             case "take":
                 let lit = model.spotter.lights.filter { $0.state != .taken }, k = Int(number(1, or: 0))
                 guard lit.indices.contains(k) else { print("tour: no light \(k)"); break }
-                let xs = lit[k].outline.map { CGFloat($0.x) }, ys = lit[k].outline.map { CGFloat($0.y) }
-                (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
+                (model.spotter.camera.feed as? SampleFeed)?.paint(box(lit[k]), CGColor(srgbRed: 0.93, green: 0.92, blue: 0.9, alpha: 1))
+            // `move 0 0.5 0.6`: the first lit piece is put somewhere else
+            case "move":
+                let lit = model.spotter.lights.filter { $0.state != .taken }, k = Int(number(1, or: 0))
+                guard lit.indices.contains(k) else { print("tour: no light \(k)"); break }
+                (model.spotter.camera.feed as? SampleFeed)?.move(box(lit[k]), to: CGPoint(x: number(2, or: 0.5), y: number(3, or: 0.5)))
             case "arm": (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
             // The camera is moved by shares of the picture, or paused; `sample 0` brings everything back
             case "shift": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.transformed(by: CGAffineTransform(translationX: number(1, or: 0.05) * 1920, y: number(2, or: 0.05) * 1440)) }
@@ -169,6 +173,12 @@ enum Tour {
             }
         }
         NSApp.terminate(nil)
+    }
+
+    /// What a light covers, as a share of the live picture.
+    private static func box(_ l: Spotter.Light) -> CGRect {
+        let xs = l.outline.map { CGFloat($0.x) }, ys = l.outline.map { CGFloat($0.y) }
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
     }
 
     /// Does the same sums `n` times at once; how long that takes, and which share of the work the fast cores did.

@@ -159,7 +159,7 @@ public struct TableMemory: Sendable {
             guard let then = moments[moment] else { return false }
             let changes = known[moment] ?? now.changes(since: then)
             known[moment] = changes
-            return changes.share(within: place.outline) < 0.4
+            return !changes.isOther(within: place.outline)
         }
     }
 }

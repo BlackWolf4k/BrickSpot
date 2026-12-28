@@ -188,6 +188,8 @@ case "reports":
     var reports: [Report] = []
     for line in lines {
         guard let r = try? JSONDecoder().decode(Report.self, from: Data(line.utf8)) else { print("cannot read: \(line)"); continue }
+        // Somebody only looked at the piece.
+        if r.kind == "moved" { continue }
         // Taken back right after it was made.
         if r.kind == "withdrawn" { if let i = reports.lastIndex(where: { $0.element == r.element && $0.kind != "taken" }) { reports.remove(at: i) } } else { reports.append(r) }
     }

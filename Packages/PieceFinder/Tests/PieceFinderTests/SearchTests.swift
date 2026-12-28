@@ -141,3 +141,52 @@ import simd
         }
     }
 }
+
+@Suite struct TakingTests {
+    private static let camera = Toy.camera(), size = SIMD2(Float(Toy.size.x), Float(Toy.size.y))
+    /// Of these, the first one is picked up. The second one is another of the same kind.
+    private static let table = [SearchTests.piece(12, -80, -20, 5), SearchTests.piece(12, 70, 40, 160), SearchTests.piece(10, 40, -55, 111), SearchTests.piece(15, -30, 50, 75)]
+
+    private func look(_ pieces: [Toy.Piece]) -> (glance: Glance, look: Look) {
+        let photo = Toy.photo(pieces, Self.camera)
+        return (Glance(photo), Look(photo, isFlash: false, camera: Self.camera))
+    }
+
+    private func place(_ p: Toy.Piece, isSure: Bool = true) -> Place {
+        let turn = p.degrees * .pi / 180, a = SIMD2(cos(turn), sin(turn)) * 8, b = SIMD2(-sin(turn), cos(turn)) * 12
+        func share(_ d: SIMD2<Float>) -> SIMD2<Float> { var q = p; q.at += d; return Toy.pixel(q, Self.camera) / Self.size }
+        return Place(isSure: isSure, outline: [share(a + b), share(b - a), share(-a - b), share(a - b)], middle: share(.zero), wasSure: isSure)
+    }
+
+    /// What is said about the first piece when the table looks like this afterwards, and these places have been found.
+    private func verdict(_ after: [Toy.Piece], _ found: [Place]) -> Taking.Verdict {
+        let before = look(Self.table), now = look(after)
+        return Taking(of: 12, from: place(Self.table[0]), places: Self.table[0...1].map { place($0) }, before: before.glance, look: before.look).verdict(places: found, now: now.glance, look: now.look)
+    }
+
+    @Test func whatLeavesTheTableIsGone() {
+        let rest = Array(Self.table[1...])
+        #expect(verdict(rest, [place(rest[0])]) == .gone)
+        // Somebody takes others as well, or pushes them a little.
+        #expect(verdict(Array(rest[..<2]), [place(rest[0])]) == .gone)
+        var pushed = rest
+        pushed[0].at += SIMD2(4, 3)
+        #expect(verdict(pushed, [place(pushed[0])]) == .gone)
+    }
+
+    @Test func whatIsPutBackIsNot() {
+        var moved = Self.table
+        moved[0].at = SIMD2(10, 0)
+        moved[0].degrees = 60
+        #expect(verdict(moved, [place(moved[1]), place(moved[0])]) == .back)
+        #expect(verdict(Self.table, []) == .back)
+        // The search is in doubt about it, or has not found it.
+        #expect(verdict(moved, [place(moved[1]), place(moved[0], isSure: false)]) == .unclear)
+        #expect(verdict(moved, [place(moved[1])]) == .unclear)
+    }
+
+    @Test func aMovedCameraLeavesItOpen() {
+        let before = look(Self.table), photo = Toy.photo(Array(Self.table[1...]), Self.camera), other = Look(photo, isFlash: false, camera: Toy.camera(distance: 330))
+        #expect(Taking(of: 12, from: place(Self.table[0]), places: [], before: before.glance, look: before.look).verdict(places: [], now: Glance(photo), look: other) == .unclear)
+    }
+}
