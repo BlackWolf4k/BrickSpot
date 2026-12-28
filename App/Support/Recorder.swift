@@ -7,7 +7,8 @@ import SwiftUI
 /// `Storage`; only words are written here.
 ///
 /// `BrickSpot -record <folder> [-camera <part of its name>]` does what is written to `<folder>/do.txt`, one command per line:
-/// `frame <name>`, `photo <name>`, `flash <name>`, `film <name> <seconds> [flash]` with a photo with flash in the middle, `rest`, `wake`, `quit`.
+/// `frame <name>`, `photo <name>`, `flash <name>`, `film <name> <seconds> [flash]` with a photo with flash in the middle, `wide <name>` for one
+/// picture from each of an iPhone's two cameras at the same moment, `rest`, `wake`, `quit`.
 @Observable
 final class Recorder {
     static var isWanted: Bool { Settings.argument("record") != nil }
@@ -50,6 +51,19 @@ final class Recorder {
                     try? await Task.sleep(for: .seconds(seconds / 2 + 2.5))
                     await keep(await camera.clip(seconds: seconds), "\(name).mp4")
                     camera.film(false)
+                case "wide":
+                    // Both cameras of an iPhone at the same time; a Mac gets to see the second one as Desk View only.
+                    guard let desk = device.companionDeskViewCamera else { say("no second camera"); continue }
+                    for f in desk.formats { let s = f.formatDescription.dimensions; say("  desk \(s.width)x\(s.height) rates \(f.videoSupportedFrameRateRanges.map { "\(Int($0.maxFrameRate))" })") }
+                    guard let second = try? LiveCamera(device: desk) else { say("cannot open the second camera"); continue }
+                    await second.start()
+                    for _ in 0..<40 where second.frame == nil { try? await Task.sleep(for: .milliseconds(150)) }
+                    try? await Task.sleep(for: .seconds(3))
+                    for (f, ending) in [(camera.frame, "main"), (second.frame, "wide")] {
+                        guard let f else { say("no picture from \(ending)"); continue }
+                        await keep(context.pngRepresentation(of: CIImage(cvPixelBuffer: f), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!), "\(name)_\(ending).png")
+                    }
+                    second.stop()
                 case "rest": camera.stop()
                 case "wake":
                     await camera.start()
