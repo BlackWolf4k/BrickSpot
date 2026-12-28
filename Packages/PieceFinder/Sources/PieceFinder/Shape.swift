@@ -19,6 +19,8 @@ public struct Shape: Sendable {
     }
 
     public let title: String
+    /// Made of clear plastic, so that the edges further down shine through.
+    public let isClear: Bool
     /// Different for every shape, as long as the program runs.
     let id: Int32
     private static let count = Mutex<Int32>(0)
@@ -36,11 +38,14 @@ public struct Shape: Sendable {
     public private(set) var poses: [Pose]
     /// Largest distance from the middle.
     let radius: Float
+    /// How much it covers at most, in square millimetres.
+    var spread: Float { poses.map { $0.size.x * $0.size.y }.max() ?? 0 }
 
-    public init?(title: String, mesh: Mesh) {
+    public init?(title: String, mesh: Mesh, isClear: Bool = false) {
         guard mesh.corners.count >= 12 else { return nil }
         let plain = mesh.edges.count / 2, mesh = mesh.withDents()
         self.title = title
+        self.isClear = isClear
         id = Self.count.withLock { $0 += 1; return $0 }
         // Parts are thin-walled, so the middle of the surface is close to the centre of gravity.
         var sum = SIMD3<Float>.zero, total: Float = 0

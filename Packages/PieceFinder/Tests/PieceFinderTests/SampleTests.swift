@@ -69,6 +69,21 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(some.count { k in finder.find(k, in: look).contains { $0.certainty == .sure } } <= 1)
     }
 
+    /// Clear orange shows the table, other pieces and its own edges further down.
+    @Test func clearPiecesAreFound() throws {
+        let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures("11"), places = try places("11"), camera = try #require(finder.survey(flash, isFlash: true))
+        let look = Look(flash, isFlash: true, camera: camera, room: Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), light: finder.light(in: flash, isFlash: true))
+        var right = 0, wrong = 0
+        for n in ["6514005", "6514064", "6507986"] {
+            let there = places.filter { $0.elements.contains(n) }
+            for f in finder.find(numbers.firstIndex(of: n)!, in: look) where f.certainty == .sure {
+                if there.contains(where: { simd_distance($0.at, f.middle) < 30 }) { right += 1 } else { wrong += 1 }
+            }
+        }
+        print("clear pieces: \(right) lights right, \(wrong) wrong")
+        #expect(right >= 14 && wrong <= 2)
+    }
+
     @Test func theOrangeCableIsFound() throws {
         let (numbers, finder) = try #require(Self.kit), (_, flash, _) = try pictures("07"), id = try #require(finder.parts.first { $0.shape == nil && $0.isKnown }?.id)
         let look = Look(flash, isFlash: true, camera: Self.camera(flash, "07"))

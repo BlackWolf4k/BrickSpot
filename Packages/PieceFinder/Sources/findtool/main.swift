@@ -116,6 +116,17 @@ func buffer(_ p: Photo) -> CVPixelBuffer {
 }
 
 /// A recorded sample: "<folder>/<name>:flash" is its photo with flash as the live camera would have seen it, "<folder>/<name>:room" its live picture.
+/// Whether somebody who points at `p` means this light: inside its outline, or hardly next to it.
+func isAt(_ p: SIMD2<Float>, _ f: Finder.Find) -> Bool {
+    var isInside = false, near = Float.infinity, b = f.outline.last ?? f.middle
+    for a in f.outline {
+        let e = b - a, t = max(0, min(1, simd_dot(p - a, e) / max(1e-6, simd_length_squared(e))))
+        near = min(near, simd_distance(p, a + e * t))
+        if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { isInside.toggle() }
+        b = a
+    }
+    return isInside || near < 6
+}
 func sample(_ name: String) -> Photo {
     let parts = name.split(separator: ":").map(String.init), frame = live(parts[0])
     guard parts.count > 1, parts[1] == "flash" else { return frame }
@@ -214,7 +225,7 @@ case "reports":
             found = all.filter { f in shown.contains { $0.middle == f.middle } }
             if light == "flash" { break }
         }
-        let there = found.filter { simd_distance($0.middle, SIMD2(r.x, r.y)) < 30 }, says = there.contains { $0.certainty == .sure } ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
+        let there = found.filter { isAt(SIMD2(r.x, r.y), $0) }, says = there.contains { $0.certainty == .sure } ? "sure" : there.isEmpty ? "dark" : "maybe", isRight = r.kind == "wrong" ? says == "dark" : says == "sure"
         good += isRight ? 1 : 0
         print(isRight ? "ok   " : "WRONG", "\(r.kind): \(r.name) \(r.element) at \(Int(r.x)),\(Int(r.y)) in \(name), now \(says)")
     }
@@ -243,7 +254,7 @@ case "judge":
                 found[light] = f
             }
             // Cables are so long that any point on them will do.
-            func isRight(_ f: Finder.Find) -> Bool { here.contains { h in simd_distance(h.at, f.middle) < 30 || finder.parts[id].isFlexible && f.outline.contains { simd_distance($0, h.at) < 40 } } }
+            func isRight(_ f: Finder.Find) -> Bool { here.contains { h in isAt(h.at, f) || finder.parts[id].isFlexible && f.outline.contains { simd_distance($0, h.at) < 40 } } }
             func count(_ f: [Finder.Find], _ t: inout Tally, _ light: String) {
                 if here.isEmpty { t.absent.count += 1; t.absent.sure += f.contains { $0.certainty == .sure } ? 1 : 0; t.absent.maybe += f.contains { $0.certainty == .maybe } ? 1 : 0 } else {
                     t.parts += 1
@@ -273,6 +284,24 @@ case "judge":
                 t.sure.right, t.sure.wrong, t.maybe.right, t.maybe.wrong, t.absent.count, t.absent.sure, t.absent.maybe))
         }
         print(String(format: "%@ camera %.1f mm (%.4f %.4f), %d parts needed the flash, %.0f s", name, camera.distance, camera.up.x, camera.up.y, flashes, Date().timeIntervalSince(start)))
+    }
+case "shine":
+    // shine <picture> <element>…: what the app would light up for these parts, with outlines: from room light, or from the flash if that leaves nothing
+    // sure; everything from both with BOTH=1. CAMERA="<distance> <up x> <up y>" is needed.
+    let kit = Kit(library), finder = kit.finder, name = args[3], env = ProcessInfo.processInfo.environment, given = (env["CAMERA"] ?? "").split(separator: " ").compactMap { Float($0) }
+    guard given.count == 3 else { print("no camera given"); exit(1) }
+    let live = sample(name + ":room"), camera = TableCamera(focal: TableCamera.focal(width: live.width, height: live.height), center: SIMD2(Float(live.width), Float(live.height)) / 2, up: simd_normalize(SIMD3(given[1], given[2], -1)), distance: given[0])
+    let lit = sample(name + ":flash"), room = Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), flash = Look(lit, isFlash: true, camera: camera, room: room, light: finder.light(in: lit, isFlash: true))
+    for n in args[4...] {
+        guard let id = kit.numbers.firstIndex(of: n) else { print("UNKNOWN", n); continue }
+        func shown(_ l: Look) -> [Finder.Find] { let all = finder.find(id, in: l), s = all.map { Place($0, in: SIMD2(1, 1)) }.worthShowing; return all.filter { f in s.contains { $0.middle == f.middle } } }
+        func tell(_ found: [Finder.Find], _ light: String) {
+            for f in found { print("LIGHT", n, light, f.certainty, String(format: "%.0f %.0f %.3f %.3f |", f.middle.x, f.middle.y, f.match, f.chance), f.outline.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " ")) }
+        }
+        let first = shown(room), isEnough = first.contains { $0.certainty == .sure }
+        print("PART", n, isEnough ? "room" : "flash")
+        if isEnough || env["BOTH"] != nil { tell(first, "room") }
+        if !isEnough || env["BOTH"] != nil { tell(shown(flash), "flash") }
     }
 case "all":
     // Everything that would light up in a picture nobody has labelled, for every part of the set.

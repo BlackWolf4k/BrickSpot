@@ -18,12 +18,13 @@ public struct Plastic: Sendable {
     /// `colors` are the colours that may lie on the table, with their number of pieces.
     public init(colors: [Int: Int], palette: [Int: (rgb: SIMD3<Float>, isClear: Bool)], light: Light) {
         self.light = light
-        // Seen with an iPhone 14, in sRGB relative to the table.
+        // Seen with an iPhone 14, in sRGB relative to the table. Clear orange is stronger than sRGB can show, and the camera cuts its blue off at
+        // zero; so much more stray light it takes until there is any.
         let seen: [Int: SIMD3<Float>] = light == .flash
             ? [0: SIMD3(0.01, 0.02, 0.02), 72: SIMD3(0.28, 0.30, 0.31), 71: SIMD3(0.64, 0.65, 0.66), 28: SIMD3(0.53, 0.46, 0.32), 84: SIMD3(0.66, 0.42, 0.22), 19: SIMD3(1.00, 0.89, 0.64), 25: SIMD3(1.02, 0.58, 0.18),
                182: SIMD3(0.80, 0.41, 0.08), 484: SIMD3(0.51, 0.24, 0.04), 1136: SIMD3(0.85, 0.30, 0.09)]
             : [0: SIMD3(0.08, 0.08, 0.08), 72: SIMD3(0.51, 0.52, 0.54), 71: SIMD3(0.90, 0.91, 0.92), 28: SIMD3(0.79, 0.68, 0.47), 84: SIMD3(0.90, 0.59, 0.29), 19: SIMD3(1.03, 0.94, 0.66), 25: SIMD3(1.16, 0.63, 0.01),
-               182: SIMD3(0.92, 0.44, 0.02), 484: SIMD3(0.82, 0.40, 0.01), 1136: SIMD3(0.98, 0.29, 0.02)]
+               182: SIMD3(0.92, 0.44, -0.11), 484: SIMD3(0.82, 0.40, 0.01), 1136: SIMD3(0.98, 0.29, 0.02)]
         // Palette value and what the camera makes of it.
         let curve: [SIMD2<Float>] = light == .flash
             ? [SIMD2(0, 0), SIMD2(0.11, 0.02), SIMD2(0.33, 0.2), SIMD2(0.39, 0.29), SIMD2(0.49, 0.44), SIMD2(0.55, 0.56), SIMD2(0.6, 0.65), SIMD2(0.73, 0.86), SIMD2(0.84, 0.98), SIMD2(1, 1.1)]
@@ -79,7 +80,8 @@ public struct Plastic: Sendable {
             tint = 1 / pow(w.x * w.y * w.z, 2 / 3)
             level = sqrt(s.level * s.level + guess * guess)
             even = (1 - s.shade - s.gloss) / (level * 2.5066)
-            deepest = s.deepest * (isClear ? 0.6 : 1)
+            // What lies below clear plastic can make it almost black.
+            deepest = s.deepest * (isClear ? 1.3 : 1)
             shade = s.shade * 2 / deepest; gloss = s.gloss * 2 / s.brightest; brightest = s.brightest; fading = s.fading
         }
 

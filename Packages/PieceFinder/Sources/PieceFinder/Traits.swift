@@ -7,8 +7,9 @@ struct Traits: Sendable {
     /// Outline next to the table, to plastic of the same colour, to something else; then the lines inside: faint ones, strong ones, studs and
     /// dents; five steps of clarity each. Then lines that do not belong there, and the colour of level and of other faces. Then the plain table
     /// where there should be a piece: surface, and outline with nothing but table on both sides. Finally how much of its least visible side is
-    /// missing, from 0 to 1: because the same surface goes on, and because the table does.
-    static let count = 7 * 5 + 3 + 12 + 2 + 2, faces = 38..<50
+    /// missing, from 0 to 1: because the same surface goes on, and because the table does. For clear pieces also the lines that shine through, in
+    /// the same steps of clarity.
+    static let count = 7 * 5 + 3 + 12 + 2 + 2 + 5, faces = 38..<50
     var values = [Float](repeating: 0, count: count)
 
     static func liveliness(_ v: Float) -> Int { v < 0.06 ? 0 : v < 0.12 ? 1 : v < 0.2 ? 2 : v < 0.4 ? 3 : 4 }
@@ -46,6 +47,8 @@ extension SearchScene {
             let c = line(near: p.at + center, p.normal, reach: 2).clarity
             if p.kind != .dent { t.values[(p.kind == .stud ? 25 : p.strength > 0.7 ? 20 : 15) + Traits.step(c)] += millimetre * p.length }
         }
+        // They are blurred, and the plastic never bends the light exactly as expected.
+        for p in v.through where p.kind != .dent { t.values[54 + Traits.step(line(near: p.at + center, p.normal, reach: 3).clarity)] += millimetre * p.length }
         let turn = simd_float3x3(placement.turn), area = millimetre * millimetre
         // A tile has at least some spots that are perfectly even where a plate has its dents.
         let uneven = unevenness(v, shape, placement).sorted()

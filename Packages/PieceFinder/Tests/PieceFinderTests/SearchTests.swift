@@ -169,6 +169,44 @@ import simd
     }
 }
 
+@Suite struct ClearTests {
+    private static let camera = Toy.camera()
+    private static let large = Toy.part(30, 2, 4, hasStuds: true, .clearOrange, quantity: 2), small = Toy.part(31, 1, 2, hasStuds: true, .clearOrange, quantity: 4), solid = Toy.part(32, 2, 4, hasStuds: true, .darkTan)
+    private static let finder = Toy.finder([large, small, solid])
+
+    private static func piece(_ part: Finder.Part, _ x: Float, _ y: Float, _ degrees: Float) -> Toy.Piece { Toy.Piece(part: part, color: Toy.Color(rawValue: part.color)!, at: SIMD2(x, y), degrees: degrees) }
+
+    /// The edges further down are seen through clear plastic, and only through that.
+    @Test func edgesShineThrough() throws {
+        func view(_ p: Finder.Part) throws -> PieceView {
+            let shape = try #require(p.shape), pose = shape.poses.max { $0.turn.act(SIMD3(0, 0, 1)).z < $1.turn.act(SIMD3(0, 0, 1)).z }!
+            return try #require(PieceView(shape, Placement(turn: pose.turn, at: SIMD3(80, 40, pose.height)), Overhead(focal: Self.camera.focal, distance: Self.camera.distance)))
+        }
+        let clear = try view(Self.large), other = try view(Self.solid)
+        #expect(clear.through.count > 50 && other.through.isEmpty, "\(clear.through.count) and \(other.through.count)")
+        // They come on top of what a solid piece shows.
+        #expect(clear.outline.count == other.outline.count && clear.inner.count == other.inner.count)
+        #expect(clear.through.allSatisfy { p in clear.triangles[Int(p.at.y - clear.corner.y) * clear.width + Int(p.at.x - clear.corner.x)] >= 0 })
+    }
+
+    /// A small plate seems to fit in several places inside a larger one that looks the same.
+    @Test func smallOnesAreNotSeenInLargerOnes() throws {
+        let pieces = [Self.piece(Self.large, -60, 30, 25), Self.piece(Self.large, 50, -45, 100), Self.piece(Self.small, 60, 45, 70), Self.piece(Self.solid, -40, -50, 10)]
+        let look = Look(Toy.photo(pieces, Self.camera), isFlash: true, camera: Self.camera)
+        for id in [30, 31] {
+            let there = pieces.filter { $0.part.id == id }.map { Toy.pixel($0, Self.camera) }, sure = Self.finder.find(id, in: look).filter { $0.certainty == .sure }
+            #expect(sure.count == there.count && there.allSatisfy { p in sure.contains { simd_distance($0.middle, p) < 4 } }, "\(id) at \(there), sure \(sure.map(\.middle))")
+        }
+        // The larger one competes for every place inside it, but not for the place of the small one.
+        let k = Self.finder.parts.firstIndex { $0.id == 31 }!, isReal = Self.finder.sightings(k, in: look).map { s in
+            let q = look.scene.photoPoint(s.fit.view.middle + look.scene.center), isReal = simd_distance(q, Toy.pixel(pieces[2], Self.camera)) < 4
+            #expect(Self.finder.larger(than: s, in: look).map { Self.finder.parts[$0.part].id } == (isReal ? [] : [30]), "at \(q)")
+            return isReal
+        }
+        #expect(isReal.contains(true) && isReal.contains(false))
+    }
+}
+
 @Suite struct TakingTests {
     private static let camera = Toy.camera(), size = SIMD2(Float(Toy.size.x), Float(Toy.size.y))
     /// Of these, the first one is picked up. The second one is another of the same kind.

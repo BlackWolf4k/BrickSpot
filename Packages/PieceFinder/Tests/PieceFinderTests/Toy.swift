@@ -36,22 +36,23 @@ enum Toy {
     }
 
     /// Colours as in the real set: LDraw's number, and what the camera makes of it in the light of the flash.
-    enum Color: Int { case darkGrey = 72, tan = 19, darkTan = 28, black = 0
+    enum Color: Int { case darkGrey = 72, tan = 19, darkTan = 28, black = 0, clearOrange = 182
         var look: SIMD3<Float> {
             switch self {
             case .darkGrey: SIMD3(0.28, 0.30, 0.31)
             case .tan: SIMD3(1.01, 0.90, 0.65)
             case .darkTan: SIMD3(0.55, 0.47, 0.34)
             case .black: SIMD3(0.02, 0.02, 0.02)
+            case .clearOrange: SIMD3(0.82, 0.42, 0.09)
             }
         }
     }
 
     static func part(_ id: Int, _ x: Int, _ y: Int, hasStuds: Bool, _ color: Color, quantity: Int = 1) -> Finder.Part {
-        Finder.Part(id: id, title: "\(hasStuds ? "Plate" : "Tile")  \(x) x  \(y)", mesh: mesh(x, y, hasStuds: hasStuds), color: color.rawValue, quantity: quantity)
+        Finder.Part(id: id, title: "\(hasStuds ? "Plate" : "Tile")  \(x) x  \(y)", mesh: mesh(x, y, hasStuds: hasStuds), color: color.rawValue, quantity: quantity, isClear: color == .clearOrange)
     }
 
-    static func finder(_ parts: [Finder.Part]) -> Finder { Finder(parts: parts, palette: [72: (SIMD3(100, 100, 100), false), 19: (SIMD3(215, 186, 140), false), 28: (SIMD3(137, 125, 98), false), 0: (SIMD3(27, 42, 52), false)]) }
+    static func finder(_ parts: [Finder.Part]) -> Finder { Finder(parts: parts, palette: [72: (SIMD3(100, 100, 100), false), 19: (SIMD3(215, 186, 140), false), 28: (SIMD3(137, 125, 98), false), 0: (SIMD3(27, 42, 52), false), 182: (SIMD3(240, 143, 28), true)]) }
 
     /// A piece on the table with its studs up: the place of its middle in millimetres from the one below the camera, y away from the viewer.
     struct Piece { var part: Finder.Part, color: Color, at: SIMD2<Float>, degrees: Float }

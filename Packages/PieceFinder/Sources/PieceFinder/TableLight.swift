@@ -24,7 +24,7 @@ public struct TableLight: Sendable, Hashable {
 
     /// What a colour looks like in it; both are relative to the table.
     func look(_ v: SIMD3<Float>) -> SIMD3<Float> {
-        func one(_ v: Float, _ haze: Float, _ level: Float) -> Float { max(0, haze + (1 - haze) * exp2(level) * pow(max(0, v), contrast)) }
+        func one(_ v: Float, _ haze: Float, _ level: Float) -> Float { max(0, haze + (1 - haze) * exp2(level) * (v < 0 ? v : pow(v, contrast))) }
         return SIMD3(one(v.x, haze + hazeTint.x, level + tint.x), one(v.y, haze, level), one(v.z, haze + hazeTint.y, level + tint.y))
     }
 }

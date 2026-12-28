@@ -38,16 +38,20 @@ struct PieceView: Sendable {
     /// Bricks are made a little smaller than their grid, so that they fit next to each other, and their edges are rounded. That much farther in
     /// than on the drawing is where the outline shows in a photo, in millimetres.
     static let play: Float = 0.24
+    /// Clear plastic bends the light, so what lies below seems to be nearer to its surface, by this share of the way.
+    private static let lift: Float = 0.355
 
     let width: Int, height: Int
     /// Photo position of this view's first pixel, counted from below the camera.
     let corner: SIMD2<Float>
     /// Number of the triangle at each pixel, -1 for none.
     let triangles: [Int32]
-    /// 1 on the outline, 2 on other lines, otherwise 0.
+    /// 1 on the outline, 2 on other lines, 3 on those that shine through clear plastic, otherwise 0.
     private(set) var marks: [UInt8]
     private(set) var outline: [Point] = []
     private(set) var inner: [Point] = []
+    /// Lines further down that shine through clear plastic.
+    private(set) var through: [Point] = []
 
     init?(_ shape: Shape, _ placement: Placement, _ camera: Overhead, margin: Int = 3) {
         let m = simd_float3x3(placement.turn), at = placement.at, f = camera.focal, d = camera.distance
@@ -90,20 +94,25 @@ struct PieceView: Sendable {
         }
         /// Direction of the line at each pixel, to leave out a second one right beside it.
         var directions = [SIMD2<Float>](repeating: .zero, count: w * h)
-        func add(_ p: SIMD2<Float>, _ n: SIMD2<Float>, _ kind: Shape.Line = .other) {
-            let i = Int(p.y) * w + Int(p.x)
-            guard marks[i] == 0 else { return }
+        func isFree(_ i: Int, _ n: SIMD2<Float>) -> Bool {
+            guard marks[i] == 0 else { return false }
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
                 let j = i + dy * w + dx, away = SIMD2(Float(dx), Float(dy))
-                if marks[j] == 1 { return }
-                if marks[j] == 2, abs(simd_dot(directions[j], n)) > 0.9, abs(simd_dot(away, n)) > 0.8 * simd_length(away) { return }
+                if marks[j] == 1 { return false }
+                if marks[j] > 1, abs(simd_dot(directions[j], n)) > 0.9, abs(simd_dot(away, n)) > 0.8 * simd_length(away) { return false }
             }
+            return true
+        }
+        func add(_ p: SIMD2<Float>, _ n: SIMD2<Float>, _ kind: Shape.Line = .other) {
+            let i = Int(p.y) * w + Int(p.x)
+            guard isFree(i, n) else { return }
             let strength = contrast(p, n)
             guard strength > 0.12 else { return }
             marks[i] = 2; directions[i] = n
             inner.append(Point(at: p + low, normal: n, strength: strength, height: near[i].isFinite ? near[i] : at.z, length: 1 / max(abs(n.x), abs(n.y)), kind: kind))
         }
-        // The sharp edges, as far as nothing is in front of them.
+        // The sharp edges, as far as nothing is in front of them, or only clear plastic.
+        var hidden: [Point] = []
         for k in 0..<(shape.edges.count / 2) {
             var a = project(shape.edges[2 * k]), b = project(shape.edges[2 * k + 1])
             a.x -= low.x; a.y -= low.y; b.x -= low.x; b.y -= low.y
@@ -115,7 +124,10 @@ struct PieceView: Sendable {
                 guard x > 0, y > 0, x < w - 1, y < h - 1, marks[y * w + x] == 0 else { continue }
                 var farthest = Float.infinity
                 for yy in y - 1...y + 1 { for xx in x - 1...x + 1 { farthest = min(farthest, near[yy * w + xx]) } }
-                if p.z > farthest - 0.3 { add(SIMD2(p.x, p.y), n, shape.kinds[k]) }
+                if p.z > farthest - 0.3 { add(SIMD2(p.x, p.y), n, shape.kinds[k]) } else if shape.isClear, triangles[y * w + x] >= 0 {
+                    let height = p.z + Self.lift * (near[y * w + x] - p.z), q = (SIMD2(p.x, p.y) + low) * ((d - p.z) / (d - height)) - low
+                    if q.x > 1, q.y > 1, q.x < Float(w - 1), q.y < Float(h - 1) { hidden.append(Point(at: q, normal: n, strength: 1, height: p.z, length: 1 / max(abs(n.x), abs(n.y)), kind: shape.kinds[k])) }
+                }
             }
         }
         // Round sides have no edges of their own; they end where something farther away appears.
@@ -133,5 +145,12 @@ struct PieceView: Sendable {
             if size > 0 { add(SIMD2(Float(x) + 0.5, Float(y) + 0.5), g / size) }
         } }
         guard outline.count > 8 else { return nil }
+        // Whatever is in front comes first.
+        for p in hidden {
+            let i = Int(p.at.y) * w + Int(p.at.x)
+            guard triangles[i] >= 0, isFree(i, p.normal) else { continue }
+            marks[i] = 3; directions[i] = p.normal
+            through.append(Point(at: p.at + low, normal: p.normal, strength: 1, height: p.height, length: p.length, kind: p.kind))
+        }
     }
 }

@@ -10,6 +10,8 @@ public struct Look: Sendable {
     /// The colours of the same table in room light, if this look is with flash, and how that light falls.
     private let second: (kinds: Field<UInt16>, light: TableLight)?
     private let kept = Kept<Int, Evidence>(), speeches = Kept<Int, Speech>()
+    /// Where clear parts were found in it, which matters for smaller ones as well.
+    let clear = Kept<Int, [Sighting]>()
 
     /// A photo with flash shows shapes and colours most truly. `camera` says how it was held; see `Finder.survey`. A `room` look at the same table
     /// from the same place helps to tell colours apart: right below the camera, level faces mirror the flash, and everywhere two pictures say more

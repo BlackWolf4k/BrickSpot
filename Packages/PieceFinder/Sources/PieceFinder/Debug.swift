@@ -83,20 +83,25 @@ extension Debug {
         for r in finder.rivals(of: s, .askew, in: look).prefix(3) { tell(r, "or askew") }
     }
 
-    /// One line per sighting with all its traits, for learning the weights, each followed by the other parts that may lie there.
+    /// One line per sighting with all its traits and its outline, for learning the weights, each followed by the other parts that may lie there.
     public static func traits(_ finder: Finder, _ look: Look, _ id: Int, _ numbers: [String]) {
         let k = finder.parts.firstIndex { $0.id == id }!, part = finder.parts[k]
         guard part.shape != nil else { return }
         let number = numbers[k], scene = look.scene
+        func rim(_ v: PieceView) -> String {
+            let c = Contour.around({ v.triangles[$1 * v.width + $0] >= 0 }, width: v.width, height: v.height).first ?? []
+            return stride(from: 0, to: c.count, by: max(1, c.count / 40)).map { let q = scene.photoPoint(c[$0] + v.corner + scene.center); return "\(Int(q.x.rounded())),\(Int(q.y.rounded()))" }.joined(separator: " ")
+        }
         func line(_ kind: String, _ s: Sighting, _ number: String) {
             let f = s.fit, q = scene.photoPoint(f.view.middle + scene.center), m = f.marks, shape = finder.parts[s.part].shape!
             print(String(format: "%@ %@ %.0f %.0f %.3f %.1f %.1f %d %.3f 0 0 0 %.1f %.1f %.3f ", kind, number, q.x, q.y, m.share, m.total, m.best, f.pose, s.score, simd_length(f.tilt) * 180 / .pi, f.rise, shape.poses[f.pose].chance)
-                + scene.traits(f.view, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: finder.evidence(nil, in: look)).values.map { String(format: "%.2f", $0) }.joined(separator: " "))
+                + scene.traits(f.view, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: finder.evidence(nil, in: look)).values.map { String(format: "%.2f", $0) }.joined(separator: " ") + " | " + rim(f.view))
         }
         for (i, found) in finder.sightings(k, in: look).enumerated() {
-            let s = found.score > -3.5 && i < 18 ? finder.polished(found, in: look) : found
+            let s = found.score > -3.5 && i < 30 ? finder.polished(found, in: look) : found
             line("FOUND", s, number)
-            if s.score > -2.2, i < 18 { for t in [Finder.Turn.along, .askew] { for r in finder.rivals(of: s, t, in: look).prefix(6) { line("RIVAL", r, numbers[r.part]) } } }
+            guard s.score > -2.2, i < 30 else { continue }
+            for r in finder.rivals(of: s, .along, in: look).prefix(6) + finder.rivals(of: s, .askew, in: look).prefix(6) + finder.larger(than: s, in: look) { line("RIVAL", r, numbers[r.part]) }
         }
     }
 }
