@@ -5,7 +5,7 @@ import Foundation
 /// SFTP is the file protocol of SSH, spoken here in version 3, which every server knows. The `ssh` that comes with macOS carries it. That program
 /// uses the keys and settings of whoever is logged in, and nothing of them is ever seen here.
 final class Connection: @unchecked Sendable {
-    enum Question: UInt8 { case open = 3, close, read, write, state = 8, openFolder = 11, readFolder, remove, makeFolder, look = 17, rename }
+    enum Question: UInt8 { case open = 3, close, read, write, state = 8, openFolder = 11, readFolder, remove, makeFolder, look = 17, rename, more = 200 }
 
     /// What the server says: a number for the kind of answer, and the rest of the message after the number of the question.
     struct Answer: Sendable {

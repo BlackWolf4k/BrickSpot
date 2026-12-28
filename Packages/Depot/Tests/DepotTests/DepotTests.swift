@@ -33,6 +33,29 @@ import Testing
         withExtendedLifetime(room) {}
     }
 
+    /// Whoever looks while a file is being replaced finds the old one or the new one, but never none.
+    @Test func replacedInOneGo() async throws {
+        let room = try Room(), far = RemoteFolder(command: Self.server, path: room.path), other = RemoteFolder(command: Self.server, path: room.path)
+        try await far.write(Data("0".utf8), to: "a.json")
+        async let writing: Void = { for k in 1...300 { try await far.write(Data("\(k)".utf8), to: "a.json") } }()
+        var last = 0, looks = 0
+        while last < 300 {
+            let now = Int(String(decoding: try await other.read("a.json"), as: UTF8.self)) ?? -1
+            #expect(now >= last)
+            guard now >= last else { break }
+            last = now
+            looks += 1
+        }
+        try await writing
+        #expect(looks > 50)
+        // A server that cannot do it in one go still gets there.
+        let old = RemoteFolder(command: Self.server + ["-P", "posix-rename"], path: room.path)
+        try await old.write(Data("new".utf8), to: "a.json")
+        #expect(try await old.read("a.json") == Data("new".utf8))
+        #expect(try await old.files().map(\.name) == ["a.json"])
+        withExtendedLifetime(room) {}
+    }
+
     /// Several files at once share a connection.
     @Test func manyAtOnce() async throws {
         let room = try Room(), far = RemoteFolder(command: Self.server, path: room.path), files = (0..<12).map { ("\($0).bin", Self.noise(50_000 + $0)) }

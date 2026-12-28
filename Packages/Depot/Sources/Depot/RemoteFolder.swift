@@ -33,9 +33,11 @@ public actor RemoteFolder {
     public func write(_ data: Data, to name: String) async throws {
         let c = try await connected(), part = full(name) + ".part"
         try await put(data, into: part, flags: Flags.write | Flags.create | Flags.empty, in: c)
-        // Not every server replaces what is there.
-        _ = try? await tell(c, .remove, full(name))
-        try await tell(c, .rename, part, full(name))
+        // This takes the place of an older file in one go, so there always is a whole one. Servers that cannot do it need two steps.
+        do { try await tell(c, .more, "posix-rename@openssh.com", part, full(name)) } catch Problem.refused {
+            _ = try? await tell(c, .remove, full(name))
+            try await tell(c, .rename, part, full(name))
+        }
     }
 
     /// Writes into a file from a place on, such as its end. If there is no such file, it is made.
