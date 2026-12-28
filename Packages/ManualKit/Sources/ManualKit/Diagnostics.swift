@@ -713,7 +713,7 @@ extension Diagnostics {
                 "\n   #\(p.candidates[0]) \(models[p.candidates[0]].name ?? "?") area \(area[k]) \(p.isNew ? "new" : "kept") \(p.isCertain ? "certain" : "one of \(p.candidates.count)") \(p.basis) \(p.pose.map { "pose \(Int($0.fit.at.x)),\(Int($0.fit.at.y)) share \(String(format: "%.2f", $0.fit.share))" } ?? "no pose")\(r.indexed.isExact[k] ? " exact" : "") lines \(r.indexed.outlines[k].count)"
             }.joined())
             // New areas that belong to nothing.
-            let a = r.analysis, w = a.faces.width
+            let a = r.analysis
             var owner = [[Int16: Int]](repeating: [:], count: a.faces.faces.count)
             for (i, f) in a.faces.labels.enumerated() where f > 0 { owner[Int(f) - 1][r.indexed.pieceOfPixel[i], default: 0] += 1 }
             let open = a.faces.faces.indices.filter { r.isNew[$0] && a.faces.faces[$0].area >= 25 && (owner[$0][-1] ?? 0) * 2 > a.faces.faces[$0].area }.sorted { a.faces.faces[$0].area > a.faces.faces[$1].area }
@@ -832,7 +832,7 @@ extension Diagnostics {
                 for j in 0..<one.height { for i in 0..<one.width { let s = one.share[j * one.width + i], t = two[i + one.x, j + one.y]; both += min(s, t); sum += s } }
                 sum += two.share.reduce(0, +) - both
                 overlaps.append(both / max(1, sum))
-                if both / max(1, sum) < 0.8 { bad["#\(pose.entry) \(recognizer.models[pose.entry].name)", default: 0] += 1 }
+                if both / max(1, sum) < 0.8 { bad["#\(pose.entry) \(recognizer.models[pose.entry].name ?? "?")", default: 0] += 1 }
             }
         }
         overlaps.sort()

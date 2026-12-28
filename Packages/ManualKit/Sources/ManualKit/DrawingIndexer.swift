@@ -314,7 +314,7 @@ final class DrawingIndexer {
         var members: [Int: [Int]] = [:]
         for (f, g) in d.pieceOfFace.enumerated() where d.choices[g] == nil { members[g, default: []].append(f) }
         var next = d.facts.count
-        for (g, list) in members.sorted(by: { $0.key < $1.key }) where list.count > 1 {
+        for (_, list) in members.sorted(by: { $0.key < $1.key }) where list.count > 1 {
             var areas: [Int: Int] = [:]
             for f in list where faces[f].area >= 12 && faces[f].color.luma >= InkMap.inkLuma { if let v = votes[f] { areas[v, default: 0] += faces[f].area } }
             let parts = areas.filter { $0.value >= 20 }.sorted { ($0.value, $0.key) > ($1.value, $1.key) }
