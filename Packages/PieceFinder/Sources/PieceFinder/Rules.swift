@@ -8,14 +8,16 @@ public enum Rules {
     /// From which chance on a place counts as sure: with flash, in room light, and in room light for colours that nobody has measured yet. Room
     /// light has to be clearer about it, because the flash can still settle doubts.
     static let sure: (flash: Float, room: Float, guessed: Float) = (0.75, 0.9, 0.98)
-    /// Below this chance something else lies there, however much it looks like the part.
-    static let doubtful: Float = 0.2
+    /// A doubtful place also needs this chance to be the part. Otherwise something that looks much the same is more likely to lie there. Next to
+    /// sure places it needs a better one, because then nobody has to rely on it.
+    static let doubtful: (alone: Float, nextToSure: Float) = (0.2, 0.4)
 }
 
 extension [Place] {
     /// Those that are worth showing, as `Rules` say.
     public var worthShowing: [Place] {
-        let good = filter { $0.isSure || $0.match >= Rules.close }
+        let least = contains(where: \.isSure) ? Rules.doubtful.nextToSure : Rules.doubtful.alone
+        let good = filter { $0.isSure || $0.match >= Rules.close && $0.chance >= least }
         return good.isEmpty ? filter { $0.match > Rules.fair } : good
     }
 }

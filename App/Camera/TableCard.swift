@@ -139,6 +139,13 @@ private struct SearchStatus: View {
         return low == high ? "\(high) %" : "\(low) to \(high) %"
     }
 
+    /// What there is to say about the number of lights: how many to take, and what the dashed ones mean.
+    private static func note(sure: Int, more: Int, left: Int) -> String {
+        if sure < left { return "You need \(left). " + (more == 0 ? "The rest may be hidden under other pieces." : more == 1 ? "The dashed one could be another." : "The dashed ones could be more of them.") }
+        let take = sure > left ? "Take any \(left == 1 ? "one" : "\(left)"). " : ""
+        return take + (more == 0 ? "" : more == 1 ? "The dashed one looks very similar." : "The dashed ones look very similar.")
+    }
+
     @ViewBuilder private func result(_ lit: [Spotter.Light]) -> some View {
         let sure = lit.count(where: \.isSure), left = needed - spotter.takenCount
         if !spotter.isKnown {
@@ -148,10 +155,8 @@ private struct SearchStatus: View {
             Button("Wrong piece?") { spotter.rejectTaken() }.buttonStyle(.link).help("Notes that the light was wrong, and looks again")
         } else if sure > 0 {
             StatusLine(.good("scope"), sure == 1 ? "Here it is!" : sure == 2 ? "Here are two!" : "\(sure) of them are lit up!")
-            if sure != left {
-                let more = lit.count - sure, rest = more == 0 ? "The rest may be hidden under other pieces." : more == 1 ? "The dashed one could be another." : "The dashed ones could be more of them."
-                Text(sure > left ? "Take any \(left == 1 ? "one" : "\(left)")." : "You need \(left). \(rest)").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            let more = lit.count - sure, note = Self.note(sure: sure, more: more, left: left)
+            if !note.isEmpty { Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         } else if !lit.isEmpty {
             StatusLine(.plain("questionmark.circle"), lit.count == 1 ? "This could be it, with a match of \(Self.percent(lit)). Pick it up and compare." : "It could be one of these, with a match of \(Self.percent(lit)). Pick them up and compare.")
         } else {

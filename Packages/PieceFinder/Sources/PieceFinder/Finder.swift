@@ -223,10 +223,10 @@ public final class Finder: Sendable {
             let s = polished(s, in: look)
             guard Self.match(s.score) > least else { continue }
             var rivals = rivals(of: s, .along, in: look)
-            guard Self.chance(s, rivals) > Rules.doubtful else { continue }
+            guard Self.chance(s, rivals) > Rules.doubtful.alone else { continue }
             rivals = (rivals + self.rivals(of: s, .askew, in: look)).sorted { $0.score > $1.score }
             let chance = Self.chance(s, rivals)
-            if chance > Rules.doubtful { out.append((s, chance, rivals)) }
+            if chance > Rules.doubtful.alone { out.append((s, chance, rivals)) }
             if chance > limit { sure += 1 }
         }
         return out.sorted { $0.chance > $1.chance }.prefix(quantity + 2).enumerated().map { i, o in

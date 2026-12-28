@@ -22,6 +22,8 @@ final class Scene: @unchecked Sendable {
     /// Faces of one piece share a colour; equal numbers mean equal colours.
     let tint: [Int]
     let mirrored: Bool
+    /// Number of the red outline around each new face; 0 is none.
+    let area: [Int]
     /// How much larger than usual the drawing is.
     let zoom: Float
     /// Where two new faces meet; `a` and `b` are their positions in `faces`.
@@ -69,6 +71,8 @@ final class Scene: @unchecked Sendable {
         fitting = faces.map { f in var v = [Bool](repeating: false, count: partCount); for c in candidates[f.group] { v[c] = true }; return v }
         light = faces.map { lights[$0.group] }
         tint = faces.map { tints[$0.group] }
+        let areas = Self.outlined(a) { !candidates[groups.groupOfFace[$0]].isEmpty }
+        area = faces.map { areas[$0.face] }
         var meets: [Border] = []
         for y in 0..<(h - 1) { for x in 0..<(w - 1) {
             let i = y * w + x, p = a.graph.nearest[i]
@@ -95,6 +99,28 @@ final class Scene: @unchecked Sendable {
             return Anchor(group: g, area: v.1, bounds: PixelRect(x: v.0.x - 1, y: v.0.y - 1, width: v.0.width + 2, height: v.0.height + 2), sides: Array(sides))
         }
     }
+
+    /// Numbers the areas that red lines go around, from 1, and tells for every face which of them it lies in. Only faces that `isNew` picks count.
+    private static func outlined(_ a: DrawingAnalysis, isNew: (Int) -> Bool) -> [Int] {
+        let faces = a.faces.faces, young = faces.indices.map(isNew)
+        var root = Array(faces.indices)
+        func top(_ f: Int) -> Int { var f = f; while root[f] != f { root[f] = root[root[f]]; f = root[f] }; return f }
+        // Faces that touch without a red line between them belong together.
+        for e in a.graph.edges where e.a > 0 && young[Int(e.a) - 1] && young[Int(e.b) - 1] && e.plain > max(3, e.red) { root[top(Int(e.a) - 1)] = top(Int(e.b) - 1) }
+        var red = [Float](repeating: 0, count: faces.count), all = red, size = [Int](repeating: 0, count: faces.count)
+        for f in faces.indices where young[f] { size[top(f)] += faces[f].area }
+        for e in a.graph.edges {
+            let p = e.a > 0 && young[Int(e.a) - 1] ? top(Int(e.a) - 1) : -1, q = young[Int(e.b) - 1] ? top(Int(e.b) - 1) : -1
+            guard p != q else { continue }
+            for k in [p, q] where k >= 0 { red[k] += e.red; all[k] += e.red + e.plain }
+        }
+        var number = [Int](repeating: 0, count: faces.count), count = 0
+        for f in faces.indices where young[f] && top(f) == f && size[f] >= smallestArea && red[f] > mostlyRed * all[f] { count += 1; number[f] = count }
+        return faces.indices.map { young[$0] ? number[top($0)] : 0 }
+    }
+
+    /// An area that is new shows at least so many pixels, and so much of its border is red.
+    private static let smallestArea = 60, mostlyRed: Float = 0.6
 
     deinit { pixels.deallocate() }
 
@@ -202,6 +228,9 @@ struct SceneSolver: Sendable {
     /// Cost of taking something for older than the step although it looks new. The parts of the step come first.
     private func older(_ area: Float) -> Float { 6.5 + min(4, area / 400) }
 
+    /// Cost of leaving a red outline without a piece.
+    private static let emptyCost: Float = 4
+
     /// Cost of being partly hidden. Most new pieces are drawn in full view.
     private static func covering(_ visible: Float) -> Float { visible > 0.94 ? 0 : visible > 0.6 ? 2.4 * (0.94 - visible) / 0.34 : 2.4 + 0.55 * log(0.6 / max(0.01, visible)) }
 
@@ -229,17 +258,18 @@ struct SceneSolver: Sendable {
         var byFace = [[Int]](repeating: [], count: count)
         for (k, o) in options.enumerated() { for f in o.faces where f < count { byFace[f].append(k) } }
         for f in 0..<count { byFace[f].sort { options[$0].score > options[$1].score }; byFace[f] = Array(byFace[f].prefix(14)) }
-        let search = Search(scene: scene, parts: parts, options: options, byFace: byFace, count: count, sizes: sizes, unexplained: { unexplained($0 / (scene.zoom * scene.zoom), parts[$1].entry) }, older: { older($0 / (scene.zoom * scene.zoom)) })
+        let search = Search(scene: scene, parts: parts, options: options, byFace: byFace, count: count, sizes: sizes, unexplained: { unexplained($0 / (scene.zoom * scene.zoom), parts[$1].entry) }, older: { older($0 / (scene.zoom * scene.zoom)) },
+                            oneEach: Set(scene.area).subtracting([0]).count == parts.reduce(0) { $0 + $1.quantity - $1.seen })
         guard let best = search.run(first: nil, width: 40) else { return ([], []) }
 
         var pieces: [Piece] = [], left: [[Int]] = []
         func alternatives(_ face: Int, _ own: Int?) -> [(part: Int, loss: Float)] {
             var totals: [Int: Float] = [:]
-            if let own { totals[own] = best.total }
+            if let own { totals[own] = search.value(best) }
             for p in parts.indices where p != own && scene.fitting[face][p] {
                 var top = -Float.infinity
-                for k in byFace[face].filter({ options[$0].part == p }).prefix(3) { if let r = search.run(first: .part(k), width: 8) { top = max(top, r.total) } }
-                if let r = search.run(first: .free(face, p), width: 8) { top = max(top, r.total) }
+                for k in byFace[face].filter({ options[$0].part == p }).prefix(3) { if let r = search.run(first: .part(k), width: 8) { top = max(top, search.value(r)) } }
+                if let r = search.run(first: .free(face, p), width: 8) { top = max(top, search.value(r)) }
                 totals[p] = top
             }
             let order = totals.sorted { ($0.value, -$0.key) > ($1.value, -$1.key) }
@@ -295,8 +325,28 @@ struct SceneSolver: Sendable {
     /// Finds the set of parts that together explain the new faces best, each used no more often than the step says.
     private struct Search {
         let scene: Scene, parts: [Wanted], options: [Placement], byFace: [[Int]], count: Int, sizes: [[SIMD2<Int>]], unexplained: (Float, Int) -> Float, older: (Float) -> Float
+        /// There are as many red outlines as pieces, so most likely there is one in each.
+        let oneEach: Bool
 
-        struct State { var used = SIMD4<UInt64>(repeating: 0), core = SIMD4<UInt64>(repeating: 0), left: [Int16], total: Float = 0, picks: [Pick] = [], freeFaces: [Int: [Int]] = [:] }
+        struct State {
+            var used = SIMD4<UInt64>(repeating: 0), core = SIMD4<UInt64>(repeating: 0), left: [Int16], total: Float = 0, picks: [Pick] = [], freeFaces: [Int: [Int]] = [:]
+            /// Red outlines with a piece in them, and those that have only shown something older so far.
+            var filled = Set<Int>(), empty = Set<Int>()
+            /// Two pieces lie in one outline, and what it has cost to take something inside an outline for older.
+            var pieces = 0, hasPair = false, rest: Float = 0
+            mutating func fill(_ areas: some Sequence<Int>) {
+                let mine = Set(areas).subtracting([0])
+                pieces += 1
+                if !filled.isDisjoint(with: mine) { hasPair = true }
+                filled.formUnion(mine)
+                empty.subtract(mine)
+            }
+        }
+
+        func value(_ s: State) -> Float {
+            // Whatever a red outline goes around is new, so there has to be a piece in it. With one in each, everything else in there belongs to them.
+            s.total - SceneSolver.emptyCost * Float(s.empty.count) + (oneEach && !s.hasPair && s.empty.isEmpty && s.pieces == s.filled.count ? s.rest : 0)
+        }
 
         func bit(_ f: Int) -> SIMD4<UInt64> { var v = SIMD4<UInt64>(repeating: 0); v[f >> 6] = 1 << UInt64(f & 63); return v }
         func has(_ s: SIMD4<UInt64>, _ f: Int) -> Bool { s[f >> 6] >> UInt64(f & 63) & 1 == 1 }
@@ -341,11 +391,18 @@ struct SceneSolver: Sendable {
                 t.core |= o.core
                 t.total += o.score - shared - (Int(s.left[o.part]) > parts[o.part].seen ? 0 : 1)
                 t.left[o.part] -= 1
+                t.fill(o.faces.lazy.map { scene.area[$0] })
             case .free(let f, let part):
                 guard s.left[part] > 0 else { return nil }
                 t.total -= unexplained(claim(f, part), part) + (Int(s.left[part]) > parts[part].seen ? 0 : 1.5)
                 t.left[part] -= 1
-            case .older(let f): t.total -= older(claim(f))
+                t.fill(t.freeFaces[f]!.lazy.map { scene.area[$0] })
+            case .older(let f):
+                let a = claim(f), cost = older(a)
+                t.total -= cost
+                guard scene.area[f] > 0 else { break }
+                t.rest += cost - a / (scene.zoom * scene.zoom) / 150
+                if !t.filled.contains(scene.area[f]) { t.empty.insert(scene.area[f]) }
             }
             t.picks.append(p)
             return t
@@ -362,14 +419,14 @@ struct SceneSolver: Sendable {
                     for k in byFace[f] { if let t = apply(s, .part(k)) { next.append(t) } }
                     // Without a fitting outline, the most likely part of this colour stands in.
                     var free: State?
-                    for p in parts.indices where scene.fitting[f][p] { if let t = apply(s, .free(f, p)), t.total > (free?.total ?? -.infinity) { free = t } }
+                    for p in parts.indices where scene.fitting[f][p] { if let t = apply(s, .free(f, p)), value(t) > (free.map(value) ?? -.infinity) { free = t } }
                     if let free { next.append(free) }
                     if let t = apply(s, .older(f)) { next.append(t) }
                 }
-                if next.count > width { next.sort { $0.total > $1.total }; next.removeSubrange(width...) }
+                if next.count > width { next.sort { value($0) > value($1) }; next.removeSubrange(width...) }
                 beam = next
             }
-            return beam.max { $0.total < $1.total }
+            return beam.max { value($0) < value($1) }
         }
     }
 

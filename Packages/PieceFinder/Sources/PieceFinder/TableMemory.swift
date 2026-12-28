@@ -4,24 +4,24 @@ import simd
 public struct Place: Sendable, Equatable {
     public let isSure: Bool
     public let outline: [SIMD2<Float>], middle: SIMD2<Float>
-    /// How closely the picture matches the part, from 0 to 1.
-    public let match: Float
+    /// How closely the picture matches the part, and the chance that it is not another one that looks much the same, both from 0 to 1.
+    public let match: Float, chance: Float
     /// Other parts that may just as well be what lies there, best first.
     public let rivals: [Int]
     /// Whether the search was sure of it; nothing if it missed the piece and somebody pointed it out.
     public let wasSure: Bool?
 
-    public init(isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, match: Float = 1, rivals: [Int] = [], wasSure: Bool?) {
-        self.isSure = isSure; self.outline = outline; self.middle = middle; self.match = match; self.rivals = rivals; self.wasSure = wasSure
+    public init(isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, match: Float = 1, chance: Float = 1, rivals: [Int] = [], wasSure: Bool?) {
+        self.isSure = isSure; self.outline = outline; self.middle = middle; self.match = match; self.chance = chance; self.rivals = rivals; self.wasSure = wasSure
     }
 
     /// `size` is that of the picture it was found in.
     public init(_ f: Finder.Find, in size: SIMD2<Float>) {
-        self.init(isSure: f.certainty == .sure, outline: f.outline.map { $0 / size }, middle: f.middle / size, match: f.match, rivals: f.rivals, wasSure: f.certainty == .sure)
+        self.init(isSure: f.certainty == .sure, outline: f.outline.map { $0 / size }, middle: f.middle / size, match: f.match, chance: f.chance, rivals: f.rivals, wasSure: f.certainty == .sure)
     }
 
     /// The same place, after a closer look has cast doubt on it.
-    var doubted: Place { Place(isSure: false, outline: outline, middle: middle, match: match, rivals: rivals, wasSure: wasSure) }
+    var doubted: Place { Place(isSure: false, outline: outline, middle: middle, match: match, chance: chance, rivals: rivals, wasSure: wasSure) }
 
     /// Whether both mean the same piece.
     func isSame(as other: Place) -> Bool { simd_distance(middle, other.middle) < 0.012 }

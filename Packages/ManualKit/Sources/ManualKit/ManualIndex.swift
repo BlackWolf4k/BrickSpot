@@ -4,7 +4,7 @@ import Foundation
 /// Everything the app needs to know which part is under the pointer, on any page of a manual.
 public struct ManualIndex: Codable, Sendable {
     /// Raised whenever recognition changes, so old files are rebuilt instead of trusted.
-    public static let currentVersion = 4
+    public static let currentVersion = 5
 
     /// One entry of the parts list at the back of the manual.
     public struct Element: Codable, Sendable, Hashable, Identifiable {

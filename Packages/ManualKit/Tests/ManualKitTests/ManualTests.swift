@@ -6,6 +6,8 @@ import Testing
 
 private let manual = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../../../Manuals/10367/6597293.pdf").standardizedFileURL
 
+private let shapes = manual.appending(path: "../../../Library").standardizedFileURL
+
 /// Runs on the manual of set 10367 when it lies in the project's `Manuals` folder.
 @Suite(.enabled(if: FileManager.default.fileExists(atPath: manual.path))) struct ManualTests {
     static let source = Result { try ManualSource(url: manual) }
@@ -51,7 +53,7 @@ private let manual = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 
     /// The parts box of a step says exactly what can be picked in it.
     @Test func stepsAddUpToTheirPartsBoxes() throws {
-        let library = PartLibrary(folder: manual.appending(path: "../../../Library").standardizedFileURL)
+        let library = PartLibrary(folder: shapes)
         let s = try Self.structure.get(), drawings = s.drawings(try Self.source.get(), pages: Array(10...60))
         var most: [Int: [Int: Int]] = [:]
         try Recognizer(s, library: library).indexer().run(drawings) { r in
@@ -67,6 +69,23 @@ private let manual = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         }
         // Some pieces are hidden in the drawings. Without exact shapes a few more are missed.
         #expect(Float(found) > (library == nil ? 0.8 : 0.88) * Float(wanted), "\(found) of \(wanted)")
+    }
+
+    /// Step 229 needs three pieces and has three red outlines. Two of the pieces would also fit into the same one.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: shapes.appending(path: "LDraw/complete.zip").path))) func everyRedOutlineHasItsPiece() throws {
+        let s = try Self.structure.get(), drawings = s.drawings(try Self.source.get(), pages: [154])
+        var found: [String: ClosedRange<Int>] = [:]
+        try Recognizer(s, library: PartLibrary(folder: shapes)).indexer().run(drawings) { r in
+            let d = r.indexed
+            guard d.drawing.step == 229 else { return }
+            for (k, p) in d.pieces.enumerated() where d.areas[k] >= 40 {
+                let columns = d.pieceOfPixel.indices.lazy.filter { Int(d.pieceOfPixel[$0]) == k }.map { $0 % d.drawing.width }
+                if let first = columns.min(), let last = columns.max(), let number = s.inventory[p.candidates[0]].elementID { found[number] = first...last }
+            }
+        }
+        // From left to right: the pin with a ball, the short pin, and the one that clicks.
+        let ball = try #require(found["6344752"]), short = try #require(found["6395635"]), click = try #require(found["4213374"])
+        #expect(ball.upperBound < short.lowerBound && short.upperBound < click.lowerBound, "\(found)")
     }
 
     @Test func otherPDFsAreTurnedDown() throws {

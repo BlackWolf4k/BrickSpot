@@ -83,22 +83,51 @@ import simd
         #expect(Self.finder.find(999, in: look).isEmpty)
     }
 
-    /// Smooth tiles where light and dark differ less, or more: how the light falls is measured from the picture alone.
-    @Test(arguments: [0.7, 1, 1.35] as [Float]) func lightIsMeasured(contrast: Float) {
+    /// Smooth tiles where light and dark differ `contrast` times as much as usual, and which mirror more blue than red light by `tint`.
+    private static func tiles(contrast: Float, tint: Float = 0) -> Photo {
         var tiles: [Toy.Piece] = []
         for (column, color) in [Toy.Color.darkGrey, .darkTan, .darkGrey, .black, .darkGrey, .tan].enumerated() {
             let tile = Toy.part(20 + column, 2, 4, hasStuds: false, color)
             for row in 0..<3 { tiles.append(Toy.Piece(part: tile, color: color, at: SIMD2(Float(column) * 42 - 105, Float(row) * 55 - 55), degrees: Float(6 * row + column) * 31)) }
         }
-        var photo = Toy.photo(tiles, Self.camera)
+        var photo = Toy.photo(tiles, camera)
         for i in photo.pixels.indices {
-            let v = pow(SIMD3<Float>(Float(photo.pixels[i].x), Float(photo.pixels[i].y), Float(photo.pixels[i].z)) / 235, SIMD3(repeating: contrast)) * 235
+            var v = pow(SIMD3<Float>(Float(photo.pixels[i].x), Float(photo.pixels[i].y), Float(photo.pixels[i].z)) / 235, SIMD3(repeating: contrast))
+            if v.y < 0.97 { v += SIMD3(-tint, 0, tint) }
+            v = simd_clamp(v, SIMD3(repeating: 0), SIMD3(repeating: 1)) * 235
             photo.pixels[i] = SIMD4(UInt8(v.x), UInt8(v.y), UInt8(v.z), 255)
         }
-        let light = Self.finder.light(in: photo, isFlash: true)
+        return photo
+    }
+
+    @Test(arguments: [0.7, 1, 1.35] as [Float]) func lightIsMeasured(contrast: Float) {
+        let light = Self.finder.light(in: Self.tiles(contrast: contrast), isFlash: true)
         #expect(abs(light.contrast - contrast) < 0.12 && abs(light.level) < 0.12 && abs(light.haze) < 0.04, "\(light)")
+        #expect(abs(Self.blueness(light)) < 0.03, "\(light)")
         // Without bricks there is nothing to go by.
         #expect(Self.finder.light(in: Toy.photo([], Self.camera), isFlash: true) == TableLight())
+    }
+
+    /// A window next to a lamp makes the bricks look bluish, although the table looks white.
+    @Test func tintIsMeasured() {
+        let light = Self.finder.light(in: Self.tiles(contrast: 1, tint: 0.04), isFlash: true)
+        #expect(Self.blueness(light) > 0.05 && abs(light.contrast - 1) < 0.15, "\(light)")
+    }
+
+    /// How much more blue than red a grey brick shows.
+    private static func blueness(_ light: TableLight) -> Float { let grey = light.look(SIMD3(repeating: 0.3)); return grey.z - grey.x }
+
+    /// A quarter of the picture at a time, but a sudden change is noticed before all of them have had their turn.
+    @Test func lightIsFollowed() throws {
+        let usual = try #require(Toy.frame(Self.tiles(contrast: 1))), other = try #require(Toy.frame(Self.tiles(contrast: 0.7)))
+        var meter = Self.finder.follow(LightMeter(), usual)
+        let before = meter.light
+        for _ in 0..<4 { meter = Self.finder.follow(meter, usual) }
+        #expect(!meter.light.isNotably(differentFrom: before), "\(before) and then \(meter.light)")
+        for _ in 0..<2 { meter = Self.finder.follow(meter, other) }
+        #expect(meter.light.contrast < before.contrast - 0.15, "\(before) and then \(meter.light)")
+        for _ in 0..<2 { meter = Self.finder.follow(meter, usual) }
+        #expect(!meter.light.isNotably(differentFrom: before, by: 2), "\(before) and then \(meter.light)")
     }
 
     /// From pieces that lie flat follows how high the camera is, whatever it was believed to be.

@@ -73,7 +73,8 @@ public final class PartLibrary: @unchecked Sendable {
         s = s.replacing(/\s*\([^)]*\)/, with: "").replacing(/,.*$/, with: "").replacing(#/ (Light )?Type \d+/#, with: "").replacing(#/ with Groove$/#, with: "")
         s = s.replacing(#/^(Slope (?:Brick|Plate)) (\d+) /#) { "\($0.output.1) \($0.output.2)° " }
         s = s.replacing(#/(\d) x (?=\d)/#) { "\($0.output.1) × " }.replacing("0.667", with: "⅔").replacing("0.333", with: "⅓")
-        // The first detail tells enough.
+        // The first detail tells enough, unless many parts share it.
+        s = s.replacing(#/ with (?:Friction|Groove)(?= with )/#, with: "")
         let parts = s.split(separator: " with ", maxSplits: 2, omittingEmptySubsequences: false)
         if parts.count > 2 { s = parts[..<2].joined(separator: " with ") }
         return s.split(separator: " ").map { ["Technic", "Minifig"].contains($0) ? String($0) : $0.lowercased() }.joined(separator: " ")

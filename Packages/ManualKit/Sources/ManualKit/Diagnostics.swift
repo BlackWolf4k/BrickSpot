@@ -691,7 +691,7 @@ extension Diagnostics {
                 }
             }
             if !only.isEmpty {
-                out += "   faces " + scene.faces.enumerated().map { "\($0):\(Int($1.area))@\($1.bounds.x),\($1.bounds.y)+\($1.bounds.width)x\($1.bounds.height)g\($1.group)t\(scene.tint[$0])" }.joined(separator: " ") + "\n"
+                out += "   faces " + scene.faces.enumerated().map { "\($0):\(Int($1.area))@\($1.bounds.x),\($1.bounds.y)+\($1.bounds.width)x\($1.bounds.height)g\($1.group)t\(scene.tint[$0])o\(scene.area[$0])" }.joined(separator: " ") + "\n"
                 for (p, _) in wanted.enumerated() { for o in options.filter({ $0.part == p }).sorted(by: { $0.score > $1.score }).prefix(8) { out += String(format: "   part %d %.1f at %d,%d", p, o.score, Int(o.pose!.fit.at.x), Int(o.pose!.fit.at.y)) + " faces " + o.faces.map { f in f < 256 && o.core[f >> 6] >> UInt64(f & 63) & 1 == 1 ? "\(f)*" : "\(f)" }.joined(separator: " ") + "\n" } }
             }
             for p in pieces { out += "   → #\(wanted[p.ranking.first?.part ?? 0].entry) area \(Int(p.area)) \(p.isExplained ? String(format: "fit %.1f", p.fit) : "free") \(p.pose.map { "pose \(Int($0.fit.at.x)),\(Int($0.fit.at.y)) share \(String(format: "%.2f", $0.fit.share))" } ?? "no pose") next \(p.ranking.dropFirst().first.map { String(format: "%.1f", $0.loss) } ?? "-")\n" }

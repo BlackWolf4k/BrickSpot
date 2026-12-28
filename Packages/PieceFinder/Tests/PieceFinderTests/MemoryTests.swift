@@ -96,7 +96,7 @@ import simd
     }
 
     @Test func onlyWhatMatchesCloselyIsShown() {
-        func doubt(_ m: SIMD2<Int>, _ match: Float) -> Place { let p = place(m, isSure: false); return Place(isSure: false, outline: p.outline, middle: p.middle, match: match, wasSure: false) }
+        func doubt(_ m: SIMD2<Int>, _ match: Float, _ chance: Float = 0.6) -> Place { let p = place(m, isSure: false); return Place(isSure: false, outline: p.outline, middle: p.middle, match: match, chance: chance, wasSure: false) }
         let close = doubt(a, 0.93), fair = doubt(b, 0.84), poor = doubt(c, 0.6)
         // All sure ones, and doubtful ones from 90 % on.
         #expect([place(c), close, fair].worthShowing == [place(c), close])
@@ -105,6 +105,9 @@ import simd
         #expect([fair, poor].worthShowing == [fair])
         #expect([poor].worthShowing.isEmpty)
         #expect([place(c), fair].worthShowing == [place(c)])
+        // What is probably a look-alike is no help next to a sure one.
+        let alike = doubt(a, 0.95, 0.3)
+        #expect([place(c), alike].worthShowing == [place(c)] && [alike].worthShowing == [alike])
     }
 
     @Test func lateFindsCountWhereNothingHasChanged() throws {

@@ -1,4 +1,5 @@
 import BrickParts
+import CoreVideo
 import Foundation
 import PieceFinder
 import simd
@@ -81,6 +82,17 @@ func altered(_ p: Photo) -> Photo {
     var out = p
     for i in out.pixels.indices { let q = out.pixels[i]; out.pixels[i] = SIMD4(tables[0][Int(q.x)], tables[1][Int(q.y)], tables[2][Int(q.z)], q.w) }
     return out
+}
+
+/// A picture as the camera hands it over.
+func buffer(_ p: Photo) -> CVPixelBuffer {
+    var made: CVPixelBuffer?
+    CVPixelBufferCreate(nil, p.width, p.height, kCVPixelFormatType_32BGRA, nil, &made)
+    CVPixelBufferLockBaseAddress(made!, [])
+    let base = CVPixelBufferGetBaseAddress(made!)!, row = CVPixelBufferGetBytesPerRow(made!)
+    for y in 0..<p.height { for x in 0..<p.width { let c = p.pixels[y * p.width + x]; (base + y * row).assumingMemoryBound(to: SIMD4<UInt8>.self)[x] = SIMD4(c.z, c.y, c.x, 255) } }
+    CVPixelBufferUnlockBaseAddress(made!, [])
+    return made!
 }
 
 /// A recorded sample: "<folder>/<name>:flash" is its photo with flash as the live camera would have seen it, "<folder>/<name>:room" its live picture.
@@ -235,17 +247,51 @@ case "judge":
         }
         print(String(format: "%@ camera %.1f mm (%.4f %.4f), %d parts needed the flash, %.0f s", name, camera.distance, camera.up.x, camera.up.y, flashes, Date().timeIntervalSince(start)))
     }
+case "all":
+    // Everything that would light up in a picture nobody has labelled, for every part of the set.
+    let kit = Kit(library), finder = kit.finder
+    for name in args[3...] {
+        let isFlash = name.hasSuffix("flash"), start = Date()
+        guard let camera = finder.survey(sample(name), isFlash: isFlash) else { print("\(name): no studs"); continue }
+        let l = look(name, camera, finder)
+        var kinds = 0, lights: [(part: Int, find: Finder.Find)] = []
+        for p in finder.parts where p.isKnown {
+            let found = finder.find(p.id, in: l), shown = found.map { Place($0, in: SIMD2(1, 1)) }.worthShowing, lit = found.filter { f in shown.contains { $0.middle == f.middle } }
+            kinds += lit.contains { $0.certainty == .sure } ? 1 : 0
+            lights += lit.map { (p.id, $0) }
+        }
+        let sure = lights.count { $0.find.certainty == .sure }
+        print("\(name.split(separator: "/").last!) \(String(format: "%.0f mm, %.1f°", camera.distance, camera.tilt)): \(kinds) kinds for sure, \(sure) sure lights, \(lights.count - sure) doubtful ones, \(Int(Date().timeIntervalSince(start))) s")
+        for (part, f) in lights.sorted(by: { $0.find.middle.x < $1.find.middle.x }) {
+            let n = kit.numbers[part]
+            print(f.certainty == .sure ? "SURE " : "maybe", n, library.element(n).map { library.title(of: $0.file) } ?? "?", "at \(Int(f.middle.x)),\(Int(f.middle.y))", String(format: "match %.2f chance %.2f", f.match, f.chance), "|", f.outline.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))
+        }
+    }
 case "light":
     // How the light falls in a picture, compared with the light the colours were measured in.
     let finder = Kit(library).finder
     for f in args[3...] {
         let p = sample(f), start = Date(), l = finder.light(in: p, isFlash: f.hasSuffix("flash"))
-        print(f.split(separator: "/").last!, String(format: "level %+.2f, contrast %.2f, haze %+.3f, %.0f ms", l.level, l.contrast, l.haze, Date().timeIntervalSince(start) * 1000))
+        print(f.split(separator: "/").last!, String(format: "level %+.2f (red %+.2f, blue %+.2f), contrast %.2f, haze %+.3f (red %+.3f, blue %+.3f), %.0f ms", l.level, l.tint.x, l.tint.y, l.contrast, l.haze, l.hazeTint.x, l.hazeTint.y, Date().timeIntervalSince(start) * 1000))
         let areas = finder.areas(in: p, isFlash: f.hasSuffix("flash"))
+        if ProcessInfo.processInfo.environment["EACH"] != nil { for a in areas.sorted(by: { $0.color.y < $1.color.y }) { print(String(format: "    %4d px  %.2f %.2f %.2f  %d", a.size, a.color.x, a.color.y, a.color.z, a.best)) } }
         print("  \(areas.count) areas:", Dictionary(grouping: areas, by: \.best).sorted { $0.value.count > $1.value.count }.map { c, a in
             func middle(_ k: Int) -> Float { a.map { $0.color[k] }.sorted()[a.count / 2] }
             return String(format: "%d ×%d (%.2f %.2f %.2f)", c, a.count, middle(0), middle(1), middle(2))
         }.joined(separator: ", "))
+    }
+case "meter":
+    // How quickly the live measurement follows a change of the light, tick by tick: first as it is, then with LIGHT, then as it was.
+    let finder = Kit(library).finder, plain = load(args[3], ["_live.jpg", "_frame1.png"]), other = altered(plain)
+    var meter = LightMeter()
+    for (name, p) in [("as it is", plain), ("changed", other), ("as it was", plain)] {
+        let frame = buffer(p), whole = finder.light(in: p, isFlash: false)
+        print(name, String(format: "the whole picture says level %+.2f, contrast %.2f, haze %+.3f", whole.level, whole.contrast, whole.haze))
+        for tick in 1...10 {
+            let start = Date()
+            meter = finder.follow(meter, frame)
+            print(String(format: "   %2d  level %+.2f, contrast %.2f, haze %+.3f, %.0f ms", tick, meter.light.level, meter.light.contrast, meter.light.haze, Date().timeIntervalSince(start) * 1000))
+        }
     }
 case "tones":
     // For learning how colours look: "TONE <sample> <colour> <element> <x> <y> <level?> <miss> <r,g,b with flash>,<r,g,b in room light> …" with a

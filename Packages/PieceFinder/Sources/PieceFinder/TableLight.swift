@@ -10,18 +10,22 @@ public struct TableLight: Sendable, Hashable {
     public var contrast: Float = 1
     /// How much light from all around even black plastic mirrors, as a share of the table's brightness.
     public var haze: Float = 0
+    /// How much more of that light is red or blue rather than green, and how much more of these colours the plastic itself shows, in doublings.
+    /// A window next to a lamp does that.
+    public var hazeTint = SIMD2<Float>.zero, tint = SIMD2<Float>.zero
 
     public init() {}
 
     /// Enough to make some colours look like others.
     public func isNotably(differentFrom o: TableLight, by k: Float = 1) -> Bool {
         abs(level - o.level) > 0.05 * k || abs(contrast - o.contrast) > 0.05 * k || abs(haze - o.haze) > 0.0125 * k
+            || simd_reduce_max(abs(hazeTint - o.hazeTint)) > 0.0125 * k || simd_reduce_max(abs(tint - o.tint)) > 0.04 * k
     }
 
     /// What a colour looks like in it; both are relative to the table.
     func look(_ v: SIMD3<Float>) -> SIMD3<Float> {
-        func one(_ v: Float) -> Float { max(0, haze + (1 - haze) * exp2(level) * pow(max(0, v), contrast)) }
-        return SIMD3(one(v.x), one(v.y), one(v.z))
+        func one(_ v: Float, _ haze: Float, _ level: Float) -> Float { max(0, haze + (1 - haze) * exp2(level) * pow(max(0, v), contrast)) }
+        return SIMD3(one(v.x, haze + hazeTint.x, level + tint.x), one(v.y, haze, level), one(v.z, haze + hazeTint.y, level + tint.y))
     }
 }
 
@@ -87,23 +91,35 @@ extension Finder {
     /// How the light falls on the table in a picture.
     public func light(in photo: Photo, isFlash: Bool) -> TableLight { plastics[isFlash ? .flash : .room]!.light(for: ColorAreas(photo)) }
 
-    /// Measures the light again with the next quarter of the live picture, or with all of it if this is the first time.
+    /// Measures the light again with the next quarter of the live picture, or with all of it the first time and after a sudden change.
     public func follow(_ meter: LightMeter, _ frame: CVPixelBuffer) -> LightMeter {
         var m = meter
-        let isFirst = !m.quarters.contains { $0 != nil }
-        for _ in 0..<(isFirst ? 4 : 1) {
-            guard let part = Photo(frame, quarter: m.next) else { return meter }
-            m.quarters[m.next] = ColorAreas(TableScene(part, cell: 12))
-            m.next = (m.next + 1) % 4
+        func look(at count: Int) -> Bool {
+            for _ in 0..<count {
+                guard let part = Photo(frame, quarter: m.next) else { return false }
+                m.quarters[m.next] = ColorAreas(TableScene(part, cell: 12))
+                m.next = (m.next + 1) % 4
+            }
+            m.light = plastics[.room]!.light(for: ColorAreas(joining: m.quarters.compactMap { $0 }), from: count > 1 ? TableLight() : m.light, rounds: count > 1 ? 24 : 8)
+            return true
         }
-        m.light = plastics[.room]!.light(for: ColorAreas(joining: m.quarters.compactMap { $0 }), from: m.light, rounds: isFirst ? 24 : 8)
+        let isFirst = !m.quarters.contains { $0 != nil }
+        guard look(at: isFirst ? 4 : 1) else { return meter }
+        if !isFirst, m.light.isNotably(differentFrom: meter.light), !look(at: 3) { return meter }
         return m
     }
 }
 
 extension Plastic {
     /// How much the light may differ from the one the colours were measured in before that gets unlikely.
-    private static let usual: (level: Float, contrast: Float, haze: Float) = (0.2, 0.2, 0.04)
+    private static let usual: (level: Float, contrast: Float, haze: Float, hazeTint: Float, tint: Float) = (0.2, 0.2, 0.04, 0.02, 0.05)
+    /// Steps that change the light: every number by itself, and together where one makes up for another.
+    private static let ways: [@Sendable (inout TableLight, Float) -> Void] = [
+        { $0.level += $1 }, { $0.contrast += $1 }, { $0.haze += $1 / 4 },
+        { $0.level += $1; $0.contrast += $1 }, { $0.contrast += $1; $0.haze += $1 / 4 }, { $0.level += $1; $0.haze -= $1 / 4 },
+        { $0.hazeTint.x += $1 / 4 }, { $0.hazeTint.y += $1 / 4 }, { $0.tint.x += $1 }, { $0.tint.y += $1 },
+        { $0.hazeTint += $1 / 4 }, { $0.tint += $1 }, { $0.tint.x += $1; $0.hazeTint.x -= $1 / 4 }, { $0.tint.y += $1; $0.hazeTint.y -= $1 / 4 },
+    ]
     /// All areas together count as this many independent ones.
     private static let voices: Float = 60
 
@@ -120,7 +136,7 @@ extension Plastic {
             let s = swatches(in: l).map { ($0.swatch, shares[$0.color] ?? 0) }
             let sum = spots.reduce(Float(0)) { sum, p in sum + p.weight * log(s.reduce(0.1 * p.ground) { $0 + $1.1 * $1.0.chance(p.tone) }) }
             let drift = SIMD3(l.level / Self.usual.level, (l.contrast - 1) / Self.usual.contrast, l.haze / Self.usual.haze)
-            return Self.voices * sum - simd_length_squared(drift) / 2
+            return Self.voices * sum - (simd_length_squared(drift) + simd_length_squared(l.hazeTint / Self.usual.hazeTint) + simd_length_squared(l.tint / Self.usual.tint)) / 2
         }
         /// Which colours there seem to be.
         func recount(_ l: TableLight) {
@@ -138,10 +154,11 @@ extension Plastic {
         var top = quality(best)
         for round in 0..<rounds {
             let before = best
-            for k in 0..<3 {
+            for way in Self.ways {
                 for d in [step, -step] {
                     var l = best
-                    switch k { case 0: l.level += d; case 1: l.contrast = max(0.4, l.contrast + d); default: l.haze = max(-0.08, min(0.3, l.haze + d / 4)) }
+                    way(&l, d)
+                    guard l.contrast > 0.4, l.haze > -0.08, l.haze < 0.3 else { continue }
                     let q = quality(l)
                     if q > top { top = q; best = l; break }
                 }

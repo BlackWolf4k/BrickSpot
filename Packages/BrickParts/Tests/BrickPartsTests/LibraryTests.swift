@@ -79,6 +79,8 @@ import simd
         ("Brick  1 x  2 x  1.667 with  2 Studs on 1 Side with Something Else", "brick 1 × 2 × 1.667 with 2 studs on 1 side"),
         ("Tile  2 x  2 Round with Stud (Obsolete)", "tile 2 × 2 round with stud"),
         ("Technic Axle  3", "Technic axle 3"),
+        ("Technic Pin with Friction with Click Rotation Pin", "Technic pin with click rotation pin"),
+        ("=Technic Pin Towball with Friction", "Technic pin towball with friction"),
         ("~Slope Plate 45  2 x  1 x 0.667", "slope plate 45° 2 × 1 × ⅔"),
     ])
     func everydayNames(title: String, name: String) { #expect(PartLibrary.name(from: title.split(separator: " ").joined(separator: " ")) == name) }

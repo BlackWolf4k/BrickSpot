@@ -62,15 +62,7 @@ import simd
     }
 
     @Test func frameAndPhotoLookTheSame() throws {
-        var made: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &made)
-        let buffer = try #require(made), p = picture { for i in 0..<($0.width * 100) { $0.pixels[i] = SIMD4(200, 120, 40, 255) } }
-        CVPixelBufferLockBaseAddress(buffer, [])
-        for y in 0..<480 { for x in 0..<640 {
-            let c = p.pixels[y * 640 + x]
-            (CVPixelBufferGetBaseAddress(buffer)! + y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: SIMD4<UInt8>.self)[x] = SIMD4(c.z, c.y, c.x, 255)
-        } }
-        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let p = picture { for i in 0..<($0.width * 100) { $0.pixels[i] = SIMD4(200, 120, 40, 255) } }, buffer = try #require(Toy.frame(p))
         #expect(try #require(Photo(buffer)).pixels == p.pixels)
         #expect(try #require(Glance(buffer)).changes(since: Glance(p)).share() == 0)
     }

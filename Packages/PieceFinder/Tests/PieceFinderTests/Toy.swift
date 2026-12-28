@@ -1,4 +1,5 @@
 import BrickParts
+import CoreVideo
 import Foundation
 import simd
 @testable import PieceFinder
@@ -58,6 +59,19 @@ enum Toy {
     static let size = SIMD2(1200, 900)
 
     static func camera(distance: Float = 318) -> TableCamera { TableCamera(focal: 1387, center: SIMD2(Float(size.x), Float(size.y)) / 2, distance: distance) }
+
+    /// A photo as the live camera hands it over.
+    static func frame(_ p: Photo) -> CVPixelBuffer? {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, p.width, p.height, kCVPixelFormatType_32BGRA, nil, &made)
+        guard let made, CVPixelBufferLockBaseAddress(made, []) == kCVReturnSuccess, let base = CVPixelBufferGetBaseAddress(made) else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(made, []) }
+        for y in 0..<p.height {
+            let row = (base + y * CVPixelBufferGetBytesPerRow(made)).assumingMemoryBound(to: SIMD4<UInt8>.self)
+            for x in 0..<p.width { let c = p.pixels[y * p.width + x]; row[x] = SIMD4(c.z, c.y, c.x, 255) }
+        }
+        return made
+    }
 
     /// Where the middle of a piece shows up.
     static func pixel(_ p: Piece, _ camera: TableCamera) -> SIMD2<Float> { SIMD2(p.at.x, -p.at.y) * camera.focal / (camera.distance - 2) + camera.center }
