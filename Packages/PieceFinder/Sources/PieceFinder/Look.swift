@@ -4,18 +4,22 @@ import simd
 /// One look at the table, ready to be searched.
 public struct Look: Sendable {
     public let scene: SearchScene
-    let light: Plastic.Light
-    /// The colours of the same table in room light, if this look is with flash.
-    private let second: [UInt16]?
+    let source: Plastic.Light
+    /// How the light falls on the table, which changes the look of all colours.
+    public let light: TableLight
+    /// The colours of the same table in room light, if this look is with flash, and how that light falls.
+    private let second: (kinds: [UInt16], light: TableLight)?
     private let kept = Kept<Int, Evidence>(), speeches = Kept<Int, Speech>()
 
     /// A photo with flash shows shapes and colours most truly. `camera` says how it was held; see `Finder.survey`. A `room` look at the same table
     /// from the same place helps to tell colours apart: right below the camera, level faces mirror the flash, and everywhere two pictures say more
     /// than one.
-    public init(_ photo: Photo, isFlash: Bool, camera: TableCamera, room: Look? = nil) {
+    /// `light` is how it falls on the table; see `Finder.light`.
+    public init(_ photo: Photo, isFlash: Bool, camera: TableCamera, room: Look? = nil, light: TableLight = TableLight()) {
         scene = SearchScene(photo, camera: camera)
-        light = isFlash ? .flash : .room
-        if isFlash, let r = room?.scene, room?.light == .room, r.camera == camera, r.width == scene.width, r.height == scene.height { second = r.kinds } else { second = nil }
+        source = isFlash ? .flash : .room
+        self.light = light
+        if isFlash, let room, room.source == .room, room.scene.camera == camera, room.scene.width == scene.width, room.scene.height == scene.height { second = (room.scene.kinds, room.light) } else { second = nil }
     }
 
     /// How far to each side of straight down the flash is mirrored, in radians.
@@ -34,12 +38,15 @@ public struct Look: Sendable {
         }
     }
 
-    private func speech(for color: Int?, _ tables: (Plastic.Light) -> [Float]) -> Speech {
-        speeches[color ?? .min, { Speech(tables(light), second == nil ? nil : tables(.room)) }]
+    /// What each kind of pixel says about a colour in some light.
+    typealias Tables = (Plastic.Light, TableLight) -> [Float]
+
+    private func speech(for color: Int?, _ tables: Tables) -> Speech {
+        speeches[color ?? .min, { Speech(tables(source, light), second.map { tables(.room, $0.light) }) }]
     }
 
-    /// What the pixels say about a colour, or about the plain table when that is nothing. `tables` tells it for each kind of pixel, by light.
-    func evidence(for color: Int?, _ tables: (Plastic.Light) -> [Float]) -> Evidence {
+    /// What the pixels say about a colour, or about the plain table when that is nothing.
+    func evidence(for color: Int?, _ tables: Tables) -> Evidence {
         kept[color ?? .min, {
             let w = scene.width, h = scene.height, speech = speech(for: color, tables), reach = Self.glare * scene.overhead.focal, middle = scene.center, white = Plastic.index(SIMD3(repeating: 1))
             var out = [Int8](repeating: 0, count: w * h)
@@ -48,7 +55,7 @@ public struct Look: Sendable {
                     guard !xs.isEmpty else { return }
                     scene.kinds.withUnsafeBufferPointer { first in a.withUnsafeBufferPointer { a in
                         guard let second else { for x in xs { row[x] = a[Int(first[y * w + x])] }; return }
-                        second.withUnsafeBufferPointer { second in b.withUnsafeBufferPointer { b in for x in xs { row[x] = a[Int(first[y * w + x])] &+ b[Int(second[y * w + x])] } } }
+                        second.kinds.withUnsafeBufferPointer { second in b.withUnsafeBufferPointer { b in for x in xs { row[x] = a[Int(first[y * w + x])] &+ b[Int(second[y * w + x])] } } }
                     } }
                 }
                 let dy = Float(y) + 0.5 - middle.y, half = second == nil ? 0 : sqrt(max(0, reach * reach - dy * dy)), x0 = max(0, min(w, Int(middle.x - half))), x1 = half > 0 ? max(x0, min(w, Int(middle.x + half))) : x0
@@ -59,13 +66,13 @@ public struct Look: Sendable {
     }
 
     /// The same for a few pixels only, on average.
-    func evidence(for color: Int?, at pixels: [Int], _ tables: (Plastic.Light) -> [Float]) -> Float {
+    func evidence(for color: Int?, at pixels: [Int], _ tables: Tables) -> Float {
         let speech = speech(for: color, tables), w = scene.width, reach = Self.glare * scene.overhead.focal
         var sum = 0
         for i in pixels {
             guard let second else { sum += Int(speech.first[Int(scene.kinds[i])]); continue }
             let isMirrored = simd_distance(SIMD2(Float(i % w) + 0.5, Float(i / w) + 0.5), scene.center) < reach
-            sum += isMirrored ? Int(speech.firstMirrored[Int(scene.kinds[i])]) + Int(speech.secondMirrored[Int(second[i])]) : Int(speech.first[Int(scene.kinds[i])]) + Int(speech.second[Int(second[i])])
+            sum += isMirrored ? Int(speech.firstMirrored[Int(scene.kinds[i])]) + Int(speech.secondMirrored[Int(second.kinds[i])]) : Int(speech.first[Int(scene.kinds[i])]) + Int(speech.second[Int(second.kinds[i])])
         }
         return Float(sum) / Evidence.steps / Float(max(1, pixels.count))
     }

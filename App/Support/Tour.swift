@@ -99,7 +99,7 @@ enum Tour {
                 print("settled: page", model.reader?.page ?? 0, model.spotter.progress, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             case "tell":
                 let s = model.spotter
-                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
+                print("tell: page", model.reader?.page ?? 0, "picked", model.target?.element.number ?? "nothing", "step", model.target?.step ?? 0, s.camera.state, s.phase, "flashes", s.flashCount, "camera", s.standing, "light", s.shining, "known", s.isKnown, "taken", s.takenCount, "lights", s.lights.map { "\($0.isSure ? "sure" : "maybe") \($0.state) \(Int($0.middle.x * 1920)),\(Int($0.middle.y * 1440))" })
             case "rate":
                 guard let camera = model.spotter.camera.feed as? LiveCamera else { break }
                 func work() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
@@ -123,6 +123,8 @@ enum Tour {
             case "arm": (model.spotter.camera.feed as? SampleFeed)?.paint(CGRect(x: number(1, or: 0.3), y: 0.5, width: 0.16, height: 0.5), CGColor(srgbRed: 0.8, green: 0.6, blue: 0.5, alpha: 1))
             // The camera is moved by shares of the picture, or paused; `sample 0` brings everything back
             case "shift": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.transformed(by: CGAffineTransform(translationX: number(1, or: 0.05) * 1920, y: number(2, or: 0.05) * 1440)) }
+            // The light changes: `light 0.7` makes light and dark differ less, `light 1.3` more
+            case "light": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingFilter("CIGammaAdjust", parameters: ["inputPower": number(1, or: 0.7)]) }
             case "pause": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingGaussianBlur(sigma: 40) }
             // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back; `deny 0` rejects a light, `reject` the last piece
             case "double":

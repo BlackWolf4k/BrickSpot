@@ -34,7 +34,9 @@ public final class Finder: Sendable {
         public let certainty: Certainty
         /// How well the photo fits: above zero it is more likely there than not, as long as no other part fits better.
         public let score: Float
-        /// The same with everything else that may lie there taken into account, from 0 to 1.
+        /// How closely the photo matches the part, from 0 to 1, leaving aside that other parts may look the same.
+        public var match: Float { Finder.match(score) }
+        /// How likely it is that the part lies there, with everything else taken into account that may lie there instead.
         public let chance: Float
         /// Its outline, and the middle of it, in pixels of the photo.
         public let outline: [SIMD2<Float>], middle: SIMD2<Float>
@@ -43,9 +45,10 @@ public final class Finder: Sendable {
     }
 
     public let parts: [Part]
-    private let plastics: [Plastic.Light: Plastic]
-    private let evidence = Kept<Key, [Float]>()
-    private struct Key: Hashable { let light: Plastic.Light, color: Int? }
+    let plastics: [Plastic.Light: Plastic]
+    /// What each kind of pixel says about every colour, by how the light falls.
+    private let evidence = Kept<Key, [Int?: [Float]]>()
+    private struct Key: Hashable { let source: Plastic.Light, light: TableLight }
 
     /// `kit` lists the element numbers of a set, and how many pieces of each there are. Works out all shapes, which takes about a second.
     public convenience init(kit: [(id: Int, number: String, quantity: Int)], library: PartLibrary) {
@@ -65,18 +68,21 @@ public final class Finder: Sendable {
 
     /// What the pixels of a look say about a colour, or without one about the plain table.
     func evidence(_ color: Int?, in look: Look) -> Evidence {
-        look.evidence(for: color) { table(color, $0) }
+        look.evidence(for: color) { table(color, $0, $1) }
     }
 
-    private func table(_ color: Int?, _ light: Plastic.Light) -> [Float] { evidence[Key(light: light, color: color), { self.plastics[light]!.evidence(for: color) }] }
+    private func table(_ color: Int?, _ source: Plastic.Light, _ light: TableLight) -> [Float] {
+        let all = evidence[Key(source: source, light: light), { self.plastics[source]!.evidence(in: light) }]
+        return all[color] ?? [Float](repeating: 0, count: Plastic.bins * Plastic.bins * Plastic.bins)
+    }
 
     /// How much speaks for a part being where it was fitted: above zero it is more likely there than not.
     func score(_ f: Fit, _ k: Int, in look: Look) -> Float {
-        let part = parts[k], shape = part.shape!, w = look.light == .flash ? Weights.flash : .room
+        let part = parts[k], shape = part.shape!, w = look.source == .flash ? Weights.flash : .room
         let t = look.scene.traits(f.view, shape, f.placement, evidence(part.color, in: look), table: evidence(nil, in: look)).values, size = max(20, t[..<15].reduce(0, +))
         // However well the shape fits, another colour is another part.
         let faces = t[Traits.faces], contrary = (t[38] + t[39] + t[44] + t[45]) / max(1, faces.reduce(0, +))
-        guard contrary < (look.light == .flash ? 0.5 : 0.66) else { return -9 }
+        guard contrary < (look.source == .flash ? 0.5 : 0.66) else { return -9 }
         let sum = pow(60 / size, 0.25) * zip(w.traits, t).reduce(0) { $0 + $1.0 * $1.1 }
         let lean = simd_length(f.tilt) * 180 / .pi, leans: Float = lean > 0.05 || abs(f.rise) > 0.05 ? 1 : 0
         let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].chance)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
@@ -91,6 +97,19 @@ public final class Finder: Sendable {
         return Parallel.map(found.count) { Sighting(part: k, fit: found[$0], score: score(found[$0], k, in: look)) }.filter { $0.score > -8 }.sorted { $0.score > $1.score }
     }
 
+    /// Many edges of a piece run in parallel, a millimetre or two apart, and a fit may have caught the wrong ones. Tries again from next to it.
+    func polished(_ s: Sighting, in look: Look) -> Sighting {
+        let scene = look.scene, shape = parts[s.part].shape!, evidence = evidence(parts[s.part].color, in: look), at = s.fit.placement.at
+        let q = s.fit.placement.turn * shape.poses[s.fit.pose].turn.inverse, yaw = 2 * atan2(q.imag.z, q.real)
+        let fits = Parallel.map(8) { i -> Fit? in
+            let a = yaw + Float(i) * .pi / 4, d = SIMD2(cos(a), sin(a)) * (i % 2 == 0 ? 1 : 1.4)
+            let g = Guess(pose: s.fit.pose, angle: yaw, at: scene.overhead(SIMD3(at.x + d.x, at.y + d.y, 0)) + scene.center, score: 0)
+            return scene.fit(shape, g, evidence: evidence).flatMap { $0.view.overlap(s.fit.view) > 0.6 ? $0 : nil }
+        }
+        guard let best = fits.compactMap({ $0 }).max(by: { $0.marks.total < $1.marks.total }), best.marks.total > s.fit.marks.total + 1 else { return s }
+        return Sighting(part: s.part, fit: best, score: score(best, s.part, in: look))
+    }
+
     // MARK: Other parts at the same place
 
     /// Colours that the pixels under a piece may just as well have.
@@ -101,7 +120,7 @@ public final class Finder: Sendable {
             guard q.x >= 0, q.y >= 0, Int(q.x) < scene.width, Int(q.y) < scene.height else { return nil }
             return Int(q.y) * scene.width + Int(q.x)
         }
-        func fits(_ c: Int) -> Float { look.evidence(for: c, at: pixels) { table(c, $0) } }
+        func fits(_ c: Int) -> Float { look.evidence(for: c, at: pixels) { table(c, $0, $1) } }
         let own = fits(parts[s.part].color)
         return Set(parts.map(\.color)).filter { $0 == parts[s.part].color || fits($0) > own - 0.7 }.sorted()
     }
@@ -129,19 +148,29 @@ public final class Finder: Sendable {
             let further = poses.map { abs(shape.poses[$0].size.x - own.size.x) }.max()!, reach = min(150, (further / 2 + 4) * SearchScene.density)
             return scene.scan(shape, colors: evidence(parts[k].color, in: look).map, around: at, reach: reach, angles: angles, poses: poses, limit: 4).filter { $0.score > least }.map { (k, $0) }
         }.flatMap { $0 }.sorted { $0.guess.score > $1.guess.score }.prefix(48)
+        // Parts with the same outline differ in small things only. Where they end up must not be a matter of luck, so they are also laid exactly
+        // over the piece. What is taller seems to lie further out.
+        let isSquare = own.size.x - own.size.y < 1.5, high = scene.overhead.distance - own.top - f.rise
+        let covers = turn == .askew ? [] : others.flatMap { k, poses in poses.flatMap { p -> [(part: Int, guess: Guess)] in
+            let pose = parts[k].shape!.poses[p], place = SIMD2(f.placement.at.x, f.placement.at.y) * ((scene.overhead.distance - pose.top) / high)
+            guard abs(pose.size.x - own.size.x) < 1.5, abs(pose.size.y - own.size.y) < 1.5 else { return [] }
+            return (0..<(isSquare ? 4 : 2)).map { (k, Guess(pose: p, angle: yaw + Float($0) * (isSquare ? .pi / 2 : .pi), at: scene.overhead(SIMD3(place.x, place.y, 0)) + scene.center, score: 1)) }
+        } }
+        let starts = covers + guesses
         // The same thing in another colour lies exactly as this one does. Laying anything else over the photo takes the most time.
         let twins = turn == .askew ? [] : parts.indices.filter { $0 != s.part && colors.contains(parts[$0].color) && parts[$0].hasShape(of: part) }
-        let fits = Parallel.map(twins.count + guesses.count) { i -> Sighting? in
+        let fits = Parallel.map(twins.count + starts.count) { i -> Sighting? in
             if i < twins.count {
                 var fit = f
                 fit.marks = scene.marks(f.view, evidence(parts[twins[i]].color, in: look))
                 return Sighting(part: twins[i], fit: fit, score: score(fit, twins[i], in: look))
             }
-            let (k, g) = guesses[i - twins.count], shape = parts[k].shape!
+            let (k, g) = starts[i - twins.count], shape = parts[k].shape!
             guard let fit = scene.fit(shape, g, evidence: evidence(parts[k].color, in: look)), fit.view.overlap(f.view) > 0.6 else { return nil }
             return Sighting(part: k, fit: fit, score: score(fit, k, in: look))
         }
-        return Dictionary(grouping: fits.compactMap { $0 }, by: \.part).values.map { $0.max { $0.fit.marks.total < $1.fit.marks.total }! }.filter { $0.score > -8 }.sorted { $0.score > $1.score }
+        return Dictionary(grouping: fits.compactMap { $0 }, by: \.part).values.map { $0.max { $0.fit.marks.total < $1.fit.marks.total }! }.filter { $0.score > -8 }
+            .map { $0.score > s.score - 6 && !parts[$0.part].hasShape(of: part) ? polished($0, in: look) : $0 }.sorted { $0.score > $1.score }
     }
 
     /// The parts that explain best what lies at a pixel of the photo.
@@ -186,42 +215,34 @@ public final class Finder: Sendable {
     public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil, enough: Int = .max) -> [Find] {
         guard let k = parts.firstIndex(where: { $0.id == id }) else { return [] }
         guard parts[k].shape != nil else { return parts[k].isFlexible ? cables(k, in: look) : [] }
-        var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = [], sure = 0, tries = 0
-        let quantity = parts[k].quantity, limit = limits(parts[k].color, look.light)
-        func isWorthALook(_ s: Sighting, _ rivals: [Sighting]) -> Bool { Self.chance(s, rivals) > limit.maybe || sure == 0 && Self.isBestGuess(s, among: rivals) }
+        var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = [], sure = 0
+        let quantity = parts[k].quantity, limit = sureChance(parts[k].color, look.source), least = min(limit, Rules.fair)
         for s in sightings(k, in: look, near: cells).prefix(quantity + 6) {
-            // The best ones come first; what follows would hardly be shown.
-            let most = Self.chance(s, [])
-            if most < limit.maybe { tries += 1 }
-            if Task.isCancelled || sure >= enough || out.count / 2 > enough || most < (sure > 0 ? 0.5 : 0.07) || tries > 3 { break }
+            // The best ones come first. What hardly matches would not be shown, whatever else may lie there.
+            if Task.isCancelled || sure >= enough || s.score < 0 { break }
+            let s = polished(s, in: look)
+            guard Self.match(s.score) > least else { continue }
             var rivals = rivals(of: s, .along, in: look)
-            guard isWorthALook(s, rivals) else { continue }
+            guard Self.chance(s, rivals) > Rules.doubtful else { continue }
             rivals = (rivals + self.rivals(of: s, .askew, in: look)).sorted { $0.score > $1.score }
             let chance = Self.chance(s, rivals)
-            if isWorthALook(s, rivals) { out.append((s, chance, rivals)) }
-            if chance > limit.sure { sure += 1 }
+            if chance > Rules.doubtful { out.append((s, chance, rivals)) }
+            if chance > limit { sure += 1 }
         }
-        if sure > 0 { out.removeAll { $0.chance <= limit.maybe } }
         return out.sorted { $0.chance > $1.chance }.prefix(quantity + 2).enumerated().map { i, o in
-            find(o.sighting, id: i, o.chance > limit.sure ? .sure : .maybe, o.rivals.prefix(4).filter { $0.score > o.sighting.score - 0.8 }.map { parts[$0.part].id }, in: look, chance: o.chance)
+            find(o.sighting, id: i, o.chance > limit ? .sure : .maybe, o.rivals.prefix(4).filter { $0.score > o.sighting.score - 0.8 }.map { parts[$0.part].id }, in: look, chance: o.chance)
         }
     }
 
-    /// Whether a place is worth a look although it is not likely to be the right one: the photo fits the part well, and hardly better any of the
-    /// others, since from some sides parts cannot be told apart at all; or it does not fit well, but all others fit clearly worse. Pieces that
-    /// touch others of the same colour are like that, and nearly half of these guesses are right.
-    private static func isBestGuess(_ s: Sighting, among rivals: [Sighting]) -> Bool {
-        let top = rivals.map(\.score).max() ?? -.infinity
-        return s.score > 0 ? s.score > top - 1.5 : s.score > -2.5 && s.score > top + 1
-    }
+    /// How closely the photo matches a part, whatever else may look the same.
+    private static func match(_ score: Float) -> Float { 1 / (1 + exp(-score)) }
 
     /// How likely it is that this part lies there, and neither another one nor none at all. The scores were learned for just that.
     private static func chance(_ s: Sighting, _ rivals: [Sighting]) -> Float { let e = exp(s.score); return e / (1 + e + rivals.reduce(0) { $0 + exp($1.score) }) }
 
-    /// From which chance on a place counts as sure, and as worth a look. Room light has to be clearer about it, because the flash can still settle
-    /// doubts; and what colours look like that were never seen on a table is anybody's guess.
-    private func limits(_ color: Int, _ light: Plastic.Light) -> (sure: Float, maybe: Float) {
-        light == .flash ? (0.75, 0.2) : plastics[.room]!.isGuessed.contains(color) ? (0.98, 0.2) : (0.9, 0.2)
+    /// From which chance on a place counts as sure. What colours look like in room light that were never seen on a table is anybody's guess.
+    private func sureChance(_ color: Int, _ source: Plastic.Light) -> Float {
+        source == .flash ? Rules.sure.flash : plastics[.room]!.isGuessed.contains(color) ? Rules.sure.guessed : Rules.sure.room
     }
 
     /// Cables never look like their drawing, but they are long and thin, and hardly anything else of their colour is.

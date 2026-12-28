@@ -56,6 +56,27 @@ public struct Photo: Sendable {
         self.init(width: w, height: h, pixels: out)
     }
 
+    /// A quarter of a frame, from the top left to the bottom right, at half the size.
+    init?(_ buffer: CVPixelBuffer, quarter k: Int) {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let w = CVPixelBufferGetWidth(buffer) / 4, h = CVPixelBufferGetHeight(buffer) / 4, row = CVPixelBufferGetBytesPerRow(buffer), x0 = k % 2 * 2 * w, y0 = k / 2 * 2 * h
+        var out = [SIMD4<UInt8>](repeating: .zero, count: w * h)
+        out.withUnsafeMutableBufferPointer { out in
+            for y in 0..<h {
+                let a = (base + (y0 + 2 * y) * row).assumingMemoryBound(to: SIMD4<UInt8>.self), b = (base + (y0 + 2 * y + 1) * row).assumingMemoryBound(to: SIMD4<UInt8>.self)
+                for x in 0..<w {
+                    let i = x0 + 2 * x, s = SIMD4<UInt16>(truncatingIfNeeded: a[i]) &+ SIMD4<UInt16>(truncatingIfNeeded: a[i + 1]) &+ SIMD4<UInt16>(truncatingIfNeeded: b[i]) &+ SIMD4<UInt16>(truncatingIfNeeded: b[i + 1])
+                    let p = SIMD4<UInt8>(truncatingIfNeeded: (s &+ 2) &>> 2)
+                    out[y * w + x] = SIMD4(p.z, p.y, p.x, 255)
+                }
+            }
+        }
+        self.init(width: w, height: h, pixels: out)
+    }
+
     public func image() -> CGImage? {
         pixels.withUnsafeBytes { raw in
             CGDataProvider(data: Data(raw) as CFData).flatMap {

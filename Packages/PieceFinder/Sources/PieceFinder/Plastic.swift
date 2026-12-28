@@ -5,17 +5,19 @@ import simd
 public struct Plastic: Sendable {
     public enum Light: Sendable { case room, flash }
 
-    /// Doublings of brightness for red, green and blue, on a surface facing up.
+    let light: Light
+    /// Red, green and blue next to the table, on a surface facing up, in the light the colours were measured in.
     let looks: [Int: SIMD3<Float>]
     let isClear: Set<Int>
     /// Not seen on a table yet, only known from the palette.
     let isGuessed: Set<Int>
     /// How often each colour is to be expected; 0.5 is left for the table.
-    private let shares: [Int: Float]
+    let shares: [Int: Float]
     private let spread: Spread
 
     /// `colors` are the colours that may lie on the table, with their number of pieces.
     public init(colors: [Int: Int], palette: [Int: (rgb: SIMD3<Float>, isClear: Bool)], light: Light) {
+        self.light = light
         // Seen with an iPhone 14, in sRGB relative to the table.
         let seen: [Int: SIMD3<Float>] = light == .flash
             ? [0: SIMD3(0.01, 0.02, 0.02), 72: SIMD3(0.28, 0.30, 0.31), 71: SIMD3(0.64, 0.65, 0.66), 28: SIMD3(0.53, 0.46, 0.32), 84: SIMD3(0.66, 0.42, 0.22), 19: SIMD3(1.00, 0.89, 0.64), 25: SIMD3(1.02, 0.58, 0.18),
@@ -41,7 +43,7 @@ public struct Plastic: Sendable {
             }
             // The white table shines through clear plastic, which makes its colour glow.
             if known?.isClear == true { clear.insert(c); if seen[c] == nil { v /= max(0.5, v.max()) } }
-            looks[c] = SIMD3(TableScene.tone(v.x), TableScene.tone(v.y), TableScene.tone(v.z))
+            looks[c] = v
         }
         spread = light == .flash ? .flash : .room
         let total = Float(max(1, colors.values.reduce(0, +)))
@@ -50,7 +52,7 @@ public struct Plastic: Sendable {
     }
 
     /// How much the pixels of one colour differ, in doublings of brightness, as measured on pieces whose colour is known.
-    private struct Spread {
+    fileprivate struct Spread {
         /// Of the tint: everywhere, and more the darker a channel is, above all in strong colours. Clear plastic takes on some colour of what
         /// lies below it.
         var tint: Float, noise: Float, strongNoise: Float, clearTint: Float = 0.165, clearNoise: Float
@@ -62,42 +64,64 @@ public struct Plastic: Sendable {
         static let room = Spread(tint: 0.043, noise: 0.007, strongNoise: 0.094, clearNoise: 0.02, level: 0.12, shade: 0.39, deepest: 3, gloss: 0.12, brightest: 0.72, fading: 0)
     }
 
-    /// Chance of seeing `tone` on plastic of a colour: a little lighter or darker, in shade, or with a reflection.
-    private func chance(_ tone: SIMD3<Float>, _ color: Int) -> Float {
-        guard let look = looks[color] else { return 0.002 }
-        let clear = isClear.contains(color), guess: Float = isGuessed.contains(color) ? 0.3 : 0
-        let d = tone - look, shift = (d.x + d.y + d.z) / 3, r = d - shift
-        let strong = clear ? 0 : spread.strongNoise * (exp2(look.max()) - exp2(look.min()))
-        func width(_ v: Float) -> Float { let n = (clear ? spread.clearNoise : spread.noise) / exp2(v), s = strong / exp2(v), t = clear ? spread.clearTint : spread.tint; return sqrt(t * t + n * n + s * s + guess * guess) }
-        let w = SIMD3(width(look.x), width(look.y), width(look.z)), fade = 1 + spread.fading * max(0, shift), off = simd_length_squared(r / w) / (fade * fade)
-        // Pixels far off are rare, but not as rare as a bell curve would have it.
-        let tint = 1 / ((1 + off / 2) * (1 + off / 2) * pow(w.x * w.y * w.z, 2 / 3) * fade * fade)
-        let even = sqrt(spread.level * spread.level + guess * guess), deepest = spread.deepest * (clear ? 0.6 : 1)
-        var level = (1 - spread.shade - spread.gloss) * exp(-shift * shift / (2 * even * even)) / (even * 2.5066)
-        if shift < 0, shift > -deepest { level += spread.shade * 2 / deepest * (1 + shift / deepest) }
-        if shift > 0, shift < spread.brightest { level += spread.gloss * 2 / spread.brightest * (1 - shift / spread.brightest) }
-        return tint * level + 0.002
+    /// One colour, made ready to be compared with many pixels.
+    struct Swatch: Sendable {
+        /// Doublings of brightness for red, green and blue.
+        let look: SIMD3<Float>
+        private let widths: SIMD3<Float>, tint: Float, level: Float, even: Float, shade: Float, deepest: Float, gloss: Float, brightest: Float, fading: Float
+
+        fileprivate init(_ v: SIMD3<Float>, isClear: Bool, isGuessed: Bool, _ s: Spread) {
+            look = SIMD3(TableScene.tone(v.x), TableScene.tone(v.y), TableScene.tone(v.z))
+            let strong = isClear ? 0 : s.strongNoise * (exp2(look.max()) - exp2(look.min())), guess: Float = isGuessed ? 0.3 : 0
+            func width(_ v: Float) -> Float { let n = (isClear ? s.clearNoise : s.noise) / exp2(v), d = strong / exp2(v), t = isClear ? s.clearTint : s.tint; return sqrt(t * t + n * n + d * d + guess * guess) }
+            let w = SIMD3(width(look.x), width(look.y), width(look.z))
+            widths = 1 / w
+            tint = 1 / pow(w.x * w.y * w.z, 2 / 3)
+            level = sqrt(s.level * s.level + guess * guess)
+            even = (1 - s.shade - s.gloss) / (level * 2.5066)
+            deepest = s.deepest * (isClear ? 0.6 : 1)
+            shade = s.shade * 2 / deepest; gloss = s.gloss * 2 / s.brightest; brightest = s.brightest; fading = s.fading
+        }
+
+        /// Chance of seeing `tone` on plastic of this colour: a little lighter or darker, in shade, or with a reflection.
+        @inline(__always) func chance(_ tone: SIMD3<Float>) -> Float {
+            let d = tone - look, shift = (d.x + d.y + d.z) / 3, fade = 1 + fading * max(0, shift), faint = 1 / (fade * fade), off = simd_length_squared((d - shift) * widths) * faint
+            // Pixels far off are rare, but not as rare as a bell curve would have it.
+            let rare = 1 / (1 + off / 2)
+            var v = abs(shift) < 6 * level ? even * exp(-shift * shift / (2 * level * level)) : 0
+            if shift < 0, shift > -deepest { v += shade * (1 + shift / deepest) }
+            if shift > 0, shift < brightest { v += gloss * (1 - shift / brightest) }
+            return rare * rare * tint * faint * v + 0.002
+        }
+    }
+
+    /// All colours as they look in some light.
+    func swatches(in light: TableLight) -> [(color: Int, swatch: Swatch)] {
+        looks.keys.sorted().map { c in (c, Swatch(light.look(looks[c]!), isClear: isClear.contains(c), isGuessed: isGuessed.contains(c), spread)) }
     }
 
     static let bins = 32, low = TableScene.tone(0), high = TableScene.tone(1.3)
 
     @inline(__always) static func bin(_ v: Float) -> Int { let k = Int((TableScene.tone(v) - low) * (Float(bins) / (high - low))); return max(0, min(bins - 1, k)) }
     @inline(__always) static func index(_ c: SIMD3<Float>) -> Int { (bin(c.x) * bins + bin(c.y)) * bins + bin(c.z) }
+    /// Doublings of brightness in the middle of a kind of pixel.
+    @inline(__always) static func tone(ofKind k: Int) -> SIMD3<Float> { SIMD3(Float(k / (bins * bins)), Float(k / bins % bins), Float(k % bins)) * ((high - low) / Float(bins)) + low + (high - low) / Float(bins) / 2 }
 
-    /// For every kind of pixel, how much it speaks for the colour rather than for anything else: positive for, negative against. Without a
-    /// colour, for the plain table.
-    public func evidence(for color: Int?) -> [Float] {
-        guard color.map({ looks[$0] != nil }) ?? true else { return [Float](repeating: 0, count: Self.bins * Self.bins * Self.bins) }
-        let table = SIMD3<Float>(repeating: TableScene.tone(1)), step = (Self.high - Self.low) / Float(Self.bins), n = Self.bins
-        let others = looks.keys.map { ($0, shares[$0] ?? 0) }
-        return Parallel.map(n * n * n) { k in
-            let tone = SIMD3(Float(k / (n * n)), Float(k / n % n), Float(k % n)) * step + Self.low + step / 2
-            // The table is very even; only shadows make it darker.
-            let d = tone - table, shift = (d.x + d.y + d.z) / 3, r = simd_length_squared(d - shift)
-            let ground = exp(-r / (2 * 0.06 * 0.06)) / (0.06 * 0.06) * (0.8 * exp(-shift * shift / (2 * 0.07 * 0.07)) / (0.07 * 2.5066) + (shift < 0 && shift > -1.8 ? 0.2 / 1.8 : 0)) + 0.002
-            var all = 0.5 * ground
-            for o in others { all += o.1 * chance(tone, o.0) }
-            return log((color.map { chance(tone, $0) } ?? ground) / all)
-        }
+    /// Chance of seeing `tone` on the plain table. It is very even; only shadows make it darker.
+    static func ground(_ tone: SIMD3<Float>) -> Float {
+        let d = tone - TableScene.tone(1), shift = (d.x + d.y + d.z) / 3, r = simd_length_squared(d - shift)
+        return exp(-r / (2 * 0.06 * 0.06)) / (0.06 * 0.06) * (0.8 * exp(-shift * shift / (2 * 0.07 * 0.07)) / (0.07 * 2.5066) + (shift < 0 && shift > -1.8 ? 0.2 / 1.8 : 0)) + 0.002
+    }
+
+    /// For every colour and every kind of pixel, how much it speaks for that colour rather than for anything else: positive for, negative
+    /// against. The plain table comes without a colour.
+    func evidence(in light: TableLight) -> [Int?: [Float]] {
+        let n = Self.bins * Self.bins * Self.bins, swatches = swatches(in: light), weights = swatches.map { shares[$0.color] ?? 0 }
+        let chances = Parallel.map(swatches.count) { c in let s = swatches[c].swatch; return (0..<n).map { s.chance(Self.tone(ofKind: $0)) } }
+        let ground = (0..<n).map { Self.ground(Self.tone(ofKind: $0)) }
+        var all = ground.map { 0.5 * $0 }
+        for (c, w) in zip(chances, weights) { for k in 0..<n { all[k] += w * c[k] } }
+        let sum = all, logs = Parallel.map(swatches.count + 1) { c in let own = c < chances.count ? chances[c] : ground; return (0..<n).map { log(own[$0] / sum[$0]) } }
+        return Dictionary(uniqueKeysWithValues: logs.enumerated().map { ($0 < swatches.count ? swatches[$0].color : nil, $1) })
     }
 }

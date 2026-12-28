@@ -132,6 +132,13 @@ private struct SearchStatus: View {
         .animation(.snappy, value: spotter.lights)
     }
 
+    /// "93 %", or "82 to 88 %"
+    private static func percent(_ lit: [Spotter.Light]) -> String {
+        // Never more than 99: nothing is certain here.
+        let all = lit.map { min(99, Int(($0.place.match * 100).rounded(.down))) }, low = all.min() ?? 0, high = all.max() ?? 0
+        return low == high ? "\(high) %" : "\(low) to \(high) %"
+    }
+
     @ViewBuilder private func result(_ lit: [Spotter.Light]) -> some View {
         let sure = lit.count(where: \.isSure), left = needed - spotter.takenCount
         if !spotter.isKnown {
@@ -146,7 +153,7 @@ private struct SearchStatus: View {
                 Text(sure > left ? "Take any \(left == 1 ? "one" : "\(left)")." : "You need \(left). \(rest)").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else if !lit.isEmpty {
-            StatusLine(.plain("questionmark.circle"), lit.count == 1 ? "This could be it. Pick it up and compare." : "It could be one of these. Pick them up and compare.")
+            StatusLine(.plain("questionmark.circle"), lit.count == 1 ? "This could be it, with a match of \(Self.percent(lit)). Pick it up and compare." : "It could be one of these, with a match of \(Self.percent(lit)). Pick them up and compare.")
         } else {
             StatusLine(.plain("eye"), "Not in sight. It may be hidden under other pieces. Spread them a little, and the search starts again.")
         }

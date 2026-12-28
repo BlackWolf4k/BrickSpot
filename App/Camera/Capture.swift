@@ -7,6 +7,10 @@ nonisolated enum Capture {
     static let framesPerSecond = 24.0
     /// Pauses between two glances at the live picture that notice when something on the table changes.
     static let glancePause = Duration.milliseconds(160)
+    /// After a change the table has to be still for so long before a new picture goes to the search, so there is never more than one in that time.
+    static let searchPause = Duration.milliseconds(800)
+    /// The light on the table is measured 2.5 times as often, so that the colours are right by the time a picture is searched.
+    static let lightPause = searchPause / 2.5
     /// The camera rests when no piece was picked, no page turned and nothing moved on the table for so long; sooner if the window is out of sight.
     static let restsAfter = Duration.seconds(600), restsUnseenAfter = Duration.seconds(180)
 }

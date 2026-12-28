@@ -83,6 +83,30 @@ import simd
         #expect(memory.places(of: 4, now: now) == [place(c), place(a), place(b)])
     }
 
+    @Test func otherLightIsWorthAnotherSearch() throws {
+        var memory = TableMemory()
+        let now = table([a, b])
+        memory.begin(now)
+        try learn(&memory, [place(a)], of: 1)
+        try learn(&memory, [place(a)], of: 1, isFlash: true)
+        memory.searchAgain(isFlash: false)
+        #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil && memory.errand(for: 1, isFlash: true) == nil)
+        // Until that is done, what was found before holds.
+        #expect(memory.places(of: 1, now: now) == [place(a)])
+    }
+
+    @Test func onlyWhatMatchesCloselyIsShown() {
+        func doubt(_ m: SIMD2<Int>, _ match: Float) -> Place { let p = place(m, isSure: false); return Place(isSure: false, outline: p.outline, middle: p.middle, match: match, wasSure: false) }
+        let close = doubt(a, 0.93), fair = doubt(b, 0.84), poor = doubt(c, 0.6)
+        // All sure ones, and doubtful ones from 90 % on.
+        #expect([place(c), close, fair].worthShowing == [place(c), close])
+        #expect([close, fair, poor].worthShowing == [close])
+        // Only if that leaves nothing, those above 80 %.
+        #expect([fair, poor].worthShowing == [fair])
+        #expect([poor].worthShowing.isEmpty)
+        #expect([place(c), fair].worthShowing == [place(c)])
+    }
+
     @Test func lateFindsCountWhereNothingHasChanged() throws {
         var memory = TableMemory()
         memory.begin(table([a, b]))

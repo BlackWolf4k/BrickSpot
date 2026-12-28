@@ -78,6 +78,12 @@ extension Debug {
             print(String(format: "    guess %.2f pose %d | outline %.2f inner %.2f colour %.2f stray %.2f share %.2f | tilt %.0f rise %.1f | score %.2f", g.score, f.pose, f.marks.outline, f.marks.inner, f.marks.color, f.marks.stray, f.marks.share, simd_length(f.tilt) * 180 / .pi, f.rise, finder.score(f, k, in: look)))
         }
         if fits.isEmpty { print("    no fit at all") }
+        // What the search makes of the place, and what else it thinks may lie there.
+        guard let s = finder.sightings(k, in: look).first(where: { simd_distance($0.fit.view.middle + scene.center, at) < 8 * SearchScene.density }).map({ finder.polished($0, in: look) }) else { return print("    not seen by the search") }
+        func tell(_ s: Sighting, _ name: String) { print(String(format: "    %@ %@: score %.2f total %.1f pose %d outline %.2f inner %.2f colour %.2f stray %.2f tilt %.0f rise %.1f", name, finder.parts[s.part].shape!.title, s.score, s.fit.marks.total, s.fit.pose, s.fit.marks.outline, s.fit.marks.inner, s.fit.marks.color, s.fit.marks.stray, simd_length(s.fit.tilt) * 180 / .pi, s.fit.rise)) }
+        tell(s, "seen as")
+        for r in finder.rivals(of: s, .along, in: look).prefix(5) { tell(r, "or along") }
+        for r in finder.rivals(of: s, .askew, in: look).prefix(3) { tell(r, "or askew") }
     }
 
     /// One line per sighting with all its traits, for learning the weights, each followed by the other parts that may lie there.
@@ -90,7 +96,8 @@ extension Debug {
             print(String(format: "%@ %@ %.0f %.0f %.3f %.1f %.1f %d %.3f 0 0 0 %.1f %.1f %.3f ", kind, number, q.x, q.y, m.share, m.total, m.best, f.pose, s.score, simd_length(f.tilt) * 180 / .pi, f.rise, shape.poses[f.pose].chance)
                 + scene.traits(f.view, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: finder.evidence(nil, in: look)).values.map { String(format: "%.2f", $0) }.joined(separator: " "))
         }
-        for (i, s) in finder.sightings(k, in: look).enumerated() {
+        for (i, found) in finder.sightings(k, in: look).enumerated() {
+            let s = found.score > -3.5 && i < 18 ? finder.polished(found, in: look) : found
             line("FOUND", s, number)
             if s.score > -2.2, i < 18 { for t in [Finder.Turn.along, .askew] { for r in finder.rivals(of: s, t, in: look).prefix(6) { line("RIVAL", r, numbers[r.part]) } } }
         }
@@ -164,5 +171,13 @@ extension Finder {
             if abs((turn * shape.normals[Int(v.triangles[i])]).z) > 0.8 { level.append(c) } else { other.append(c) }
         } }
         return (level, other, 1 - f.marks.outline)
+    }
+}
+
+extension Finder {
+    /// The evenly coloured areas that sharp edges enclose: size, colour next to the table, and the most likely colours in the light as measured.
+    public func areas(in photo: Photo, isFlash: Bool) -> [(size: Int, color: SIMD3<Float>, best: Int)] {
+        let l = light(in: photo, isFlash: isFlash), s = plastics[isFlash ? .flash : .room]!.swatches(in: l)
+        return ColorAreas(photo).areas.map { a in (Int(a.size), SIMD3(exp2(a.tone.x), exp2(a.tone.y), exp2(a.tone.z)) - 0.08, s.max { $0.swatch.chance(a.tone) < $1.swatch.chance(a.tone) }?.color ?? -1) }
     }
 }

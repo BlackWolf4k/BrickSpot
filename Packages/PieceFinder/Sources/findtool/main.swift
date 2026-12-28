@@ -66,8 +66,22 @@ func load(_ start: String, _ endings: [String]) -> Photo {
     print("cannot read \(start)\(endings[0])")
     exit(1)
 }
-func live(_ start: String) -> Photo { load(start, ["_live.jpg", "_frame1.png"]) }
+func live(_ start: String) -> Photo { altered(load(start, ["_live.jpg", "_frame1.png"])) }
 func flash(_ start: String) -> Photo { load(start, ["_flash.jpg", "_flash.png"]) }
+
+/// The picture as it would be in other light, if LIGHT says "<red> <green> <blue> <contrast> <haze>": how much more light of each colour there
+/// is, how much more light and dark differ, and how much stray light lies over everything. More light than the sensor can take is cut off.
+func altered(_ p: Photo) -> Photo {
+    let v = (ProcessInfo.processInfo.environment["LIGHT"] ?? "").split(separator: " ").compactMap { Float($0) }
+    guard v.count == 5 else { return p }
+    let gain = SIMD3(v[0], v[1], v[2]), tables = (0..<3).map { c in (0..<256).map { k -> UInt8 in
+        let seen = pow(Float(k) / 255, 2.2) * gain[c] + v[4]
+        return UInt8(max(0, min(255, pow(min(1, seen), v[3] / 2.2) * 255 + 0.5)))
+    } }
+    var out = p
+    for i in out.pixels.indices { let q = out.pixels[i]; out.pixels[i] = SIMD4(tables[0][Int(q.x)], tables[1][Int(q.y)], tables[2][Int(q.z)], q.w) }
+    return out
+}
 
 /// A recorded sample: "<folder>/<name>:flash" is its photo with flash as the live camera would have seen it, "<folder>/<name>:room" its live picture.
 func sample(_ name: String) -> Photo {
@@ -79,10 +93,15 @@ func sample(_ name: String) -> Photo {
 }
 
 /// The table as the app sees it: with flash, the live picture helps out.
-func look(_ name: String, _ camera: TableCamera) -> Look {
-    guard name.hasSuffix(":flash") else { return Look(sample(name), isFlash: false, camera: camera) }
-    return Look(sample(name), isFlash: true, camera: camera, room: Look(live(String(name.dropLast(6))), isFlash: false, camera: camera))
+func look(_ name: String, _ camera: TableCamera, _ finder: Finder) -> Look {
+    func light(_ p: Photo, _ isFlash: Bool) -> TableLight { isTuned ? finder.light(in: p, isFlash: isFlash) : TableLight() }
+    let isFlash = name.hasSuffix(":flash"), p = sample(name)
+    guard isFlash else { return Look(p, isFlash: false, camera: camera, light: light(p, false)) }
+    let r = live(String(name.dropLast(6)))
+    return Look(p, isFlash: true, camera: camera, room: Look(r, isFlash: false, camera: camera, light: light(r, false)), light: light(p, true))
 }
+/// Whether to measure the light, as the app does.
+let isTuned = ProcessInfo.processInfo.environment["TUNE"] != nil
 
 let args = CommandLine.arguments
 guard args.count > 2, let library = PartLibrary(folder: URL(fileURLWithPath: args[1])) else { print(usage); exit(2) }
@@ -152,7 +171,7 @@ case "reports":
                 let camera = cameras[name] ?? kit.finder.survey(p, isFlash: light == "flash", known: then) ?? then
                 if cameras[name] == nil { print(String(format: "%@ camera %.1f mm (%.4f %.4f), at the time %.1f mm (%.4f %.4f)", name, camera.distance, camera.up.x, camera.up.y, then.distance, then.up.x, then.up.y)) }
                 cameras[name] = camera
-                looks[key] = look(key, camera)
+                looks[key] = look(key, camera, kit.finder)
             }
             found += kit.finder.find(id, in: looks[key]!)
         }
@@ -164,8 +183,8 @@ case "reports":
 case "judge":
     // Every kind of part on the table is searched as the app does it, and some that are not there.
     struct Tally { var parts = 0, first = 0, sure = (right: 0, wrong: 0), maybe = (right: 0, wrong: 0), dark = 0, absent = (count: 0, sure: 0, maybe: 0) }
-    let kit = Kit(library), finder = kit.finder, isLoud = args.contains("-v")
-    for name in args[3...] where name != "-v" {
+    let kit = Kit(library), finder = kit.finder, isLoud = args.contains("-v"), lights = args.contains("-room") ? ["room"] : ["room", "flash"]
+    for name in args[3...] where !name.hasPrefix("-") {
         let folder = URL(fileURLWithPath: name.hasPrefix("/") || name.contains("..") ? name : "../../Samples/" + name)
         let places = ((try? String(contentsOf: folder.deletingLastPathComponent().appending(path: folder.lastPathComponent + "_pieces.txt"), encoding: .utf8)) ?? "").split(separator: "\n").map { line in
             let w = line.split(separator: " ")
@@ -173,14 +192,14 @@ case "judge":
         }
         let start = Date()
         guard !places.isEmpty, let camera = finder.survey(sample(folder.path + ":flash"), isFlash: true) else { print("\(name): no labels, or no studs"); continue }
-        let looks = ["room": look(folder.path + ":room", camera), "flash": look(folder.path + ":flash", camera)], unclear = places.filter { $0.elements.contains("?") }
+        let looks = ["room": look(folder.path + ":room", camera, finder), "flash": look(folder.path + ":flash", camera, finder)], unclear = places.filter { $0.elements.contains("?") }
         let there = Set(places.flatMap(\.elements)), known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
         let absent = known.filter { !there.contains(kit.numbers[$0]) }, wanted = known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
         var tallies: [String: Tally] = [:], both = Tally(), flashes = 0
         for id in wanted {
             let n = kit.numbers[id], here = places.filter { $0.elements.contains(n) && !$0.elements.contains("?") }
             var found: [String: [Finder.Find]] = [:]
-            for light in ["room", "flash"] {
+            for light in lights {
                 let f = finder.find(id, in: looks[light]!).filter { f in !unclear.contains { simd_distance($0.at, f.middle) < 45 } }
                 found[light] = f
             }
@@ -201,18 +220,32 @@ case "judge":
                 }
                 if isLoud, !here.isEmpty, !f.contains(where: isRight) { print("    \(light) nothing right for \(n) \(library.element(n).map { library.title(of: $0.file) } ?? "?") at \(here.map { "\(Int($0.at.x)),\(Int($0.at.y))" }.joined(separator: " "))") }
             }
-            for light in ["room", "flash"] { count(found[light]!, &tallies[light, default: Tally()], light) }
+            for light in lights { count(found[light]!, &tallies[light, default: Tally()], light) }
             // As in the app: the flash helps out if room light shows nothing for sure.
             var app = found["room"]!
-            if !app.contains(where: { $0.certainty == .sure }) { flashes += here.isEmpty ? 0 : 1; app = found["flash"]! }
-            if app.contains(where: { $0.certainty == .sure }) { app = app.filter { $0.certainty == .sure } }
+            if !app.contains(where: { $0.certainty == .sure }) { flashes += here.isEmpty ? 0 : 1; app = found["flash"] ?? app }
+            // And only what is worth it is shown.
+            let shown = app.map { Place($0, in: SIMD2(1, 1)) }.worthShowing
+            app.removeAll { f in !shown.contains { $0.middle == f.middle } }
             count(app, &both, "app")
         }
-        for (light, t) in [("room", tallies["room"]!), ("flash", tallies["flash"]!), ("app", both)] {
+        for (light, t) in lights.map({ ($0, tallies[$0]!) }) + [("app", both)] {
             print(String(format: "%@ %@ first light right %d of %d (%d dark) | sure %d right %d wrong | maybe %d right %d wrong | absent parts: %d, sure of %d, doubtful %d", name, light.padding(toLength: 5, withPad: " ", startingAt: 0), t.first, t.parts, t.dark,
                 t.sure.right, t.sure.wrong, t.maybe.right, t.maybe.wrong, t.absent.count, t.absent.sure, t.absent.maybe))
         }
         print(String(format: "%@ camera %.1f mm (%.4f %.4f), %d parts needed the flash, %.0f s", name, camera.distance, camera.up.x, camera.up.y, flashes, Date().timeIntervalSince(start)))
+    }
+case "light":
+    // How the light falls in a picture, compared with the light the colours were measured in.
+    let finder = Kit(library).finder
+    for f in args[3...] {
+        let p = sample(f), start = Date(), l = finder.light(in: p, isFlash: f.hasSuffix("flash"))
+        print(f.split(separator: "/").last!, String(format: "level %+.2f, contrast %.2f, haze %+.3f, %.0f ms", l.level, l.contrast, l.haze, Date().timeIntervalSince(start) * 1000))
+        let areas = finder.areas(in: p, isFlash: f.hasSuffix("flash"))
+        print("  \(areas.count) areas:", Dictionary(grouping: areas, by: \.best).sorted { $0.value.count > $1.value.count }.map { c, a in
+            func middle(_ k: Int) -> Float { a.map { $0.color[k] }.sorted()[a.count / 2] }
+            return String(format: "%d ×%d (%.2f %.2f %.2f)", c, a.count, middle(0), middle(1), middle(2))
+        }.joined(separator: ", "))
     }
 case "tones":
     // For learning how colours look: "TONE <sample> <colour> <element> <x> <y> <level?> <miss> <r,g,b with flash>,<r,g,b in room light> …" with a
@@ -221,7 +254,7 @@ case "tones":
     for name in args[3...] {
         let folder = "../../Samples/" + name
         guard let camera = finder.survey(sample(folder + ":flash"), isFlash: true) else { continue }
-        let flash = Look(sample(folder + ":flash"), isFlash: true, camera: camera), room = look(folder + ":room", camera)
+        let flash = Look(sample(folder + ":flash"), isFlash: true, camera: camera), room = look(folder + ":room", camera, finder)
         for line in ((try? String(contentsOfFile: folder + "_pieces.txt", encoding: .utf8)) ?? "").split(separator: "\n") {
             let w = line.split(separator: " ").map(String.init), at = SIMD2(Float(w[0])!, Float(w[1])!), n = String(w[2].split(separator: ",")[0])
             guard !w[2].contains("?"), let id = kit.numbers.firstIndex(of: n), let p = finder.pixels(of: id, at: at, in: flash, room), let e = library.element(n) else { continue }
@@ -237,7 +270,7 @@ case "everything":
     // For labelling: "PIECE x y | element score, … | outline".
     let kit = Kit(library), p = sample(args[3]), isFlash = args[3].hasSuffix("flash")
     guard let camera = kit.finder.survey(p, isFlash: isFlash) else { print("no studs"); exit(1) }
-    for (f, o) in kit.finder.everything(in: look(args[3], camera)) {
+    for (f, o) in kit.finder.everything(in: look(args[3], camera, kit.finder)) {
         print("PIECE", Int(f.middle.x), Int(f.middle.y), "|", o.prefix(8).map { "\(kit.numbers[$0.id]) \(String(format: "%.1f", $0.score))" }.joined(separator: ","), "|", f.outline.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))
     }
 case "examine":
@@ -261,7 +294,7 @@ case "traits", "places", "why", "lay", "pace", "locate", "whatis", "survey":
         }
         exit(0)
     }
-    let photo = sample(args[3]), isFlash = args[3].hasSuffix("flash"), look = look(args[3], camera(photo, isFlash))
+    let photo = sample(args[3]), isFlash = args[3].hasSuffix("flash"), look = look(args[3], camera(photo, isFlash), finder)
     for n in args[4...] {
         if args[2] == "whatis" {
             let q = n.split(separator: ",").map { Float($0)! }

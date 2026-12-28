@@ -10,12 +10,13 @@ public struct TableScene: Sendable {
     let tone: Plane
     /// How much light the table gets in each cell, compared with its lighter parts.
     private let light: [Float]
+    /// Size of a cell in pixels.
+    private let cell: Int
 
-    static let cell = 24
-
-    public init(_ p: Photo) {
-        let w = p.width, h = p.height, cell = Self.cell, cw = (w + cell - 1) / cell, ch = (h + cell - 1) / cell
+    public init(_ p: Photo, cell: Int = 24) {
+        let w = p.width, h = p.height, cw = (w + cell - 1) / cell, ch = (h + cell - 1) / cell
         width = w; height = h
+        self.cell = cell
         // The table is what the brightest and least colourful part of the picture shows; see `spread` for how it is followed into shadows.
         let cells: [(color: SIMD3<Float>, level: Float)] = Parallel.map(cw * ch) { k in
             let x0 = k % cw * cell, y0 = k / cw * cell
@@ -53,7 +54,7 @@ public struct TableScene: Sendable {
 
     /// How much light the table gets around a pixel: about 1 almost everywhere, less in a shadow.
     func light(at p: SIMD2<Float>) -> Float {
-        let cw = (width + Self.cell - 1) / Self.cell, x = max(0, min(width - 1, Int(p.x))) / Self.cell, y = max(0, min(height - 1, Int(p.y))) / Self.cell
+        let cw = (width + cell - 1) / cell, x = max(0, min(width - 1, Int(p.x))) / cell, y = max(0, min(height - 1, Int(p.y))) / cell
         return light[y * cw + x]
     }
 

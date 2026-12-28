@@ -83,6 +83,24 @@ import simd
         #expect(Self.finder.find(999, in: look).isEmpty)
     }
 
+    /// Smooth tiles where light and dark differ less, or more: how the light falls is measured from the picture alone.
+    @Test(arguments: [0.7, 1, 1.35] as [Float]) func lightIsMeasured(contrast: Float) {
+        var tiles: [Toy.Piece] = []
+        for (column, color) in [Toy.Color.darkGrey, .darkTan, .darkGrey, .black, .darkGrey, .tan].enumerated() {
+            let tile = Toy.part(20 + column, 2, 4, hasStuds: false, color)
+            for row in 0..<3 { tiles.append(Toy.Piece(part: tile, color: color, at: SIMD2(Float(column) * 42 - 105, Float(row) * 55 - 55), degrees: Float(6 * row + column) * 31)) }
+        }
+        var photo = Toy.photo(tiles, Self.camera)
+        for i in photo.pixels.indices {
+            let v = pow(SIMD3<Float>(Float(photo.pixels[i].x), Float(photo.pixels[i].y), Float(photo.pixels[i].z)) / 235, SIMD3(repeating: contrast)) * 235
+            photo.pixels[i] = SIMD4(UInt8(v.x), UInt8(v.y), UInt8(v.z), 255)
+        }
+        let light = Self.finder.light(in: photo, isFlash: true)
+        #expect(abs(light.contrast - contrast) < 0.12 && abs(light.level) < 0.12 && abs(light.haze) < 0.04, "\(light)")
+        // Without bricks there is nothing to go by.
+        #expect(Self.finder.light(in: Toy.photo([], Self.camera), isFlash: true) == TableLight())
+    }
+
     /// From pieces that lie flat follows how high the camera is, whatever it was believed to be.
     @Test(arguments: [300, 340] as [Float]) func cameraHeight(distance: Float) throws {
         var many = Self.pieces

@@ -37,7 +37,8 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
 
     @Test(arguments: heights.keys.sorted()) func piecesOnARealTable(name: String) throws {
         let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures(name), places = try places(name), unclear = places.filter { $0.elements.contains("?") }
-        let camera = try #require(finder.survey(flash, isFlash: true)), room = Look(live, isFlash: false, camera: camera), flashed = Look(flash, isFlash: true, camera: camera, room: room)
+        let camera = try #require(finder.survey(flash, isFlash: true))
+        let room = Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), flashed = Look(flash, isFlash: true, camera: camera, room: room, light: finder.light(in: flash, isFlash: true))
         #expect(abs(camera.distance / Self.heights[name]! - 1) < 0.012 && camera.tilt < 3)
         // As in the app, for a step that needs one of each: the flash is for parts that room light shows no sure place of.
         var right = 0, wrong: [String] = [], lit = 0, flashes = 0
