@@ -1,0 +1,149 @@
+import simd
+
+/// A place where a part lies or may lie. All positions are shares of the picture, so they hold for the live picture as well as for photos.
+public struct Place: Sendable, Equatable {
+    public let isSure: Bool
+    public let outline: [SIMD2<Float>], middle: SIMD2<Float>
+    /// Other parts that may just as well be what lies there, best first.
+    public let rivals: [Int]
+    /// Whether the search was sure of it; nothing if it missed the piece and somebody pointed it out.
+    public let wasSure: Bool?
+
+    public init(isSure: Bool, outline: [SIMD2<Float>], middle: SIMD2<Float>, rivals: [Int] = [], wasSure: Bool?) {
+        self.isSure = isSure; self.outline = outline; self.middle = middle; self.rivals = rivals; self.wasSure = wasSure
+    }
+
+    /// `size` is that of the picture it was found in.
+    public init(_ f: Finder.Find, in size: SIMD2<Float>) {
+        self.init(isSure: f.certainty == .sure, outline: f.outline.map { $0 / size }, middle: f.middle / size, rivals: f.rivals, wasSure: f.certainty == .sure)
+    }
+
+    /// Whether both mean the same piece.
+    func isSame(as other: Place) -> Bool { simd_distance(middle, other.middle) < 0.012 }
+}
+
+/// What is known about where the parts lie on a table: from all the times it was searched, and from what somebody said about it. Everything
+/// counts for as long as nothing changes at its place, so only what was touched has to be searched for again.
+public struct TableMemory: Sendable {
+    private struct Known: Sendable { let place: Place, moment: Int }
+    private struct Search: Hashable { let part: Int, isFlash: Bool }
+    private struct Answer: Sendable { let number: Int, part: Int, isThere: Bool, moment: Int; var place: Place }
+
+    /// What the table looked like whenever something was learnt.
+    private var moments: [Int: Glance] = [:]
+    private var known: [Int: [Known]] = [:]
+    /// When each part was last searched for, in room light and with the flash.
+    private var searched: [Search: Int] = [:]
+    private var answers: [Answer] = []
+    /// Number of the moment that is being searched.
+    private var current = 0
+    private var lastMoment = 0, lastAnswer = 0
+
+    public init() {}
+
+    // MARK: What was found
+
+    /// A search that is worth doing in a picture of the table as it is now.
+    public struct Errand: Sendable {
+        public let part: Int, isFlash: Bool
+        /// Where something has changed since the last search like it, as cells of a `Glance`; nil if it has to go through the whole picture.
+        public let cells: [Bool]?
+        let moment: Int
+    }
+
+    /// Remembers what the table looks like now, and drops what no longer lies where it did.
+    public mutating func begin(_ glance: Glance) {
+        var seen = Changes(now: glance, moments)
+        known = known.mapValues { $0.filter { seen.isUntouched($0.place, since: $0.moment) } }
+        current = add(glance)
+    }
+
+    /// What there is to search for a part in a picture that was taken now; nothing if that has been done.
+    public func errand(for part: Int, isFlash: Bool) -> Errand? {
+        guard let now = moments[current] else { return nil }
+        guard let last = searched[Search(part: part, isFlash: isFlash)], let then = moments[last] else { return Errand(part: part, isFlash: isFlash, cells: nil, moment: current) }
+        let cells = now.changes(since: then)
+        return last != current && cells.contains(true) ? Errand(part: part, isFlash: isFlash, cells: cells, moment: current) : nil
+    }
+
+    /// Adds what a search has found. Sure places stay known even if a later search misses them. Doubtful ones only hold until the flash has
+    /// been there, because it shows more than room light. A search that ended early, because it had found enough, may have to be made again.
+    public mutating func learn(_ finds: [Place], from errand: Errand, isComplete: Bool = true) {
+        let part = errand.part
+        guard moments[errand.moment] != nil else { return }
+        let old = known[part] ?? [], new = finds.map { Known(place: $0, moment: errand.moment) }, isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
+        let doubts = (isSettled ? [] : new) + old.filter { !errand.isFlash || errand.cells?.share(within: $0.place.outline) == 0 }
+        var out: [Known] = []
+        for k in (new + old).filter(\.place.isSure) + doubts.filter({ !$0.place.isSure }) where !out.contains(where: { $0.place.isSame(as: k.place) }) { out.append(k) }
+        known[part] = out
+        if isComplete { searched[Search(part: part, isFlash: errand.isFlash)] = errand.moment }
+    }
+
+    /// Where a part lies as far as is known, what somebody said about it first.
+    public func places(of part: Int, now: Glance) -> [Place] {
+        var seen = Changes(now: now, moments)
+        return places(of: part, &seen)
+    }
+
+    /// For how many of the given parts at least one place is sure.
+    public func count(of parts: [Int], now: Glance) -> Int {
+        var seen = Changes(now: now, moments)
+        return parts.count { places(of: $0, &seen).contains(where: \.isSure) }
+    }
+
+    /// Everything that was found is out of date, for example because the camera was moved; and whatever a search still finds in older pictures.
+    public mutating func forget() {
+        known = [:]
+        searched = [:]
+        moments = moments.filter { m in answers.contains { $0.moment == m.key } }
+    }
+
+    // MARK: What somebody said
+
+    /// Notes that a part is at a place, or is not; returns a number to refer to it.
+    public mutating func tell(_ place: Place, of part: Int, isThere: Bool, now: Glance) -> Int {
+        answers.removeAll { $0.part == part && $0.place.isSame(as: place) }
+        lastAnswer += 1
+        answers.append(Answer(number: lastAnswer, part: part, isThere: isThere, moment: add(now), place: place))
+        return lastAnswer
+    }
+
+    /// Where exactly the piece lies that was pointed out.
+    public mutating func correct(_ answer: Int, to place: Place) { if let i = answers.firstIndex(where: { $0.number == answer }) { answers[i].place = place } }
+
+    public mutating func takeBack(_ answer: Int) { answers.removeAll { $0.number == answer } }
+
+    /// Whether somebody has said that the part is there.
+    public func isConfirmed(_ place: Place, of part: Int) -> Bool { answers.contains { $0.part == part && $0.isThere && $0.place.isSame(as: place) } }
+
+    // MARK: Details
+
+    private mutating func add(_ glance: Glance) -> Int {
+        let used = Set(known.values.joined().map(\.moment) + searched.values + answers.map(\.moment) + [current])
+        moments = moments.filter { used.contains($0.key) }
+        lastMoment += 1
+        moments[lastMoment] = glance
+        return lastMoment
+    }
+
+    private func places(of part: Int, _ seen: inout Changes) -> [Place] {
+        let told = answers.filter { $0.part == part && seen.isUntouched($0.place, since: $0.moment) }
+        let found = (known[part] ?? []).filter { seen.isUntouched($0.place, since: $0.moment) }.map(\.place)
+        return told.filter(\.isThere).map(\.place) + found.filter { f in !told.contains { $0.place.isSame(as: f) } }
+    }
+
+    /// Compares the table with earlier moments, once for each.
+    private struct Changes {
+        let now: Glance, moments: [Int: Glance]
+        private var known: [Int: [Bool]] = [:]
+
+        init(now: Glance, _ moments: [Int: Glance]) { self.now = now; self.moments = moments }
+
+        mutating func isUntouched(_ place: Place, since moment: Int) -> Bool {
+            guard let then = moments[moment] else { return false }
+            let changes = known[moment] ?? now.changes(since: then)
+            known[moment] = changes
+            return changes.share(within: place.outline) < 0.4
+        }
+    }
+}

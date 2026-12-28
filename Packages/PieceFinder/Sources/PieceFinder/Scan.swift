@@ -235,21 +235,34 @@ struct Guess: Sendable {
 extension SearchScene {
     static let tile = 32
 
-    /// Compares a piece with every place in the picture, turned every way, on each of its resting sides.
-    func scan(_ shape: Shape, colors: [UInt8], limit: Int) -> [Guess] {
-        let half = overhead.scaled(0.5), tile = Self.tile, tilesX = (bank.columns + tile - 1) / tile, tilesY = (bank.rows + tile - 1) / tile
+    /// Tiles with places where a piece could touch one of the given cells of a `Glance` at the photo.
+    func tiles(touching cells: [Bool], _ shape: Shape) -> [Int] {
+        let size = Float(Self.tile) * 4, w = (bank.columns + Self.tile - 1) / Self.tile, h = (bank.rows + Self.tile - 1) / Self.tile
+        let grid = SIMD2(Float(Glance.columns), Float(Glance.rows)), reach = shape.radius * Self.density + Float(width) / grid.x
+        let spots = cells.indices.filter { cells[$0] }.map { turnedPoint((SIMD2(Float($0 % Glance.columns), Float($0 / Glance.columns)) + 0.5) / grid * camera.center * 2) }
+        return (0..<(w * h)).filter { t in
+            let low = SIMD2(Float(t % w), Float(t / w)) * size
+            return spots.contains { simd_distance($0, simd_clamp($0, low, low + size)) < reach }
+        }
+    }
+
+    /// Compares a piece with every place in the picture, or in some tiles of it, turned every way, on each of its resting sides.
+    func scan(_ shape: Shape, colors: [UInt8], tiles: [Int]? = nil, limit: Int) -> [Guess] {
+        let half = overhead.scaled(0.5), tile = Self.tile, tilesX = (bank.columns + tile - 1) / tile, tilesY = (bank.rows + tile - 1) / tile, tiles = tiles ?? Array(0..<(tilesX * tilesY))
         // The farther from the middle of the picture, the more one sees of a piece's side. Ends of long pieces move faster.
         let reach = max(8, shape.radius * half.scale), step = min(Float(6) * .pi / 180, 2.4 / reach), turns = Int((2 * .pi / step).rounded(.up)), angle = 2 * Float.pi / Float(turns)
         let ring: Float = 60, middle = center / 2
         let rings = Int(simd_length(simd_max(middle, SIMD2(Float(bank.columns), Float(bank.rows)) * 2 - middle)) / ring) + 1
         // Drawn every few degrees only; in between, the drawing is turned a little.
         let views = min(turns, 48), wide = 2 * Float.pi / Float(views)
+        @Sendable func away(_ t: Int) -> SIMD2<Float> { SIMD2(Float(t % tilesX * tile + tile / 2), Float(t / tilesX * tile + tile / 2)) * 2 - middle }
+        @Sendable func ringNumber(_ t: Int) -> Int { min(rings - 1, Int((simd_length(away(t)) / ring).rounded())) }
+        let needed = Set(tiles.map(ringNumber))
         let poses = shape.poses, patterns = Parallel.map(poses.count * rings * views) { k -> Pattern? in
-            pattern(shape, k / (rings * views), Float(k % views) * wide, distance: Float(k / views % rings) * ring, half)
+            needed.contains(k / views % rings) ? pattern(shape, k / (rings * views), Float(k % views) * wide, distance: Float(k / views % rings) * ring, half) : nil
         }
-        let found = Parallel.map(tilesX * tilesY) { t -> [Guess] in
-            let i0 = t % tilesX * tile, j0 = t / tilesX * tile, away = SIMD2(Float(i0 + tile / 2), Float(j0 + tile / 2)) * 2 - middle
-            let r = min(rings - 1, Int((simd_length(away) / ring).rounded())), azimuth = atan2(-away.y, away.x)
+        let found = Parallel.map(tiles.count) { n -> [Guess] in
+            let t = tiles[n], i0 = t % tilesX * tile, j0 = t / tilesX * tile, away = away(t), r = ringNumber(t), azimuth = atan2(-away.y, away.x)
             var out: [Guess] = []
             for p in poses.indices { for k in 0..<turns {
                 let view = Int((Float(k) * angle / wide).rounded())

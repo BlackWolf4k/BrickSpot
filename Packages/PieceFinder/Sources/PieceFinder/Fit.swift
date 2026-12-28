@@ -166,10 +166,11 @@ extension SearchScene {
         return m
     }
 
-    /// Finds the places where the piece fits best, one entry per place.
-    func search(_ shape: Shape, evidence: [Float], colors: [UInt8]) -> [Fit] {
+    /// Finds the places where the piece fits best, one entry per place; if `cells` of a `Glance` are given, only around those.
+    func search(_ shape: Shape, evidence: [Float], colors: [UInt8], near cells: [Bool]? = nil) -> [Fit] {
+        let tiles = cells.map { tiles(touching: $0, shape) }
         // Fewer tries are enough for large pieces, which do not hide among others.
-        let guesses = scan(shape, colors: colors, limit: shape.radius < 30 ? 110 : shape.radius < 45 ? 70 : 36)
+        let guesses = scan(shape, colors: colors, tiles: tiles, limit: min(shape.radius < 30 ? 110 : shape.radius < 45 ? 70 : 36, (tiles?.count ?? .max / 6) * 6))
         let fits = Parallel.map(guesses.count) { fit(shape, guesses[$0], evidence: evidence) }.compactMap { $0 }.sorted { $0.marks.total > $1.marks.total }
         var out: [Fit] = []
         for f in fits where f.marks.share > 0.15 && !out.contains(where: { $0.view.overlap(f.view) > 0.35 }) { out.append(f) }

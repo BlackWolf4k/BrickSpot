@@ -82,9 +82,9 @@ public final class Finder: Sendable {
     }
 
     /// All places where a part may lie, the best first, not yet compared with other parts.
-    func sightings(_ k: Int, in look: Look, _ colors: Colors) -> [Sighting] {
+    func sightings(_ k: Int, in look: Look, near cells: [Bool]? = nil, _ colors: Colors) -> [Sighting] {
         guard let shape = parts[k].shape else { return [] }
-        let found = Array(look.scene.search(shape, evidence: evidence(parts[k].color, look.light), colors: map(parts[k].color, look, colors)).prefix(18))
+        let found = Array(look.scene.search(shape, evidence: evidence(parts[k].color, look.light), colors: map(parts[k].color, look, colors), near: cells).prefix(18))
         return Parallel.map(found.count) { Sighting(part: k, fit: found[$0], score: score(found[$0], k, in: look)) }.filter { $0.score > -8 }.sorted { $0.score > $1.score }
     }
 
@@ -154,20 +154,23 @@ public final class Finder: Sendable {
 
     // MARK: Search
 
-    /// The places where a part lies or may lie, best first.
-    public func find(_ id: Int, in look: Look) -> [Find] {
+    /// The places where a part lies or may lie, best first. If `cells` of a `Glance` at the photo are given, only pieces that touch them matter.
+    /// It ends early when `enough` places are sure, because most of the time goes into comparing each place with everything else that may lie there.
+    public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil, enough: Int = .max) -> [Find] {
         guard let k = parts.firstIndex(where: { $0.id == id }) else { return [] }
         guard parts[k].shape != nil else { return parts[k].isFlexible ? cables(k, in: look) : [] }
         let kept = Colors(), quantity = parts[k].quantity
-        let all = sightings(k, in: look, kept).filter { $0.score > -1 }.prefix(quantity + 4)
-        var out: [Find] = []
+        let all = sightings(k, in: look, near: cells, kept).filter { $0.score > -1 }.prefix(quantity + 4)
+        var out: [Find] = [], sure = 0
         for s in all {
+            // Weak guesses only help as long as there is nothing better.
+            if sure >= enough || sure > 0 && s.score <= 0 { break }
             let rivals = rivals(of: s, in: look, kept), top = rivals.first?.score ?? -.infinity
             guard top < s.score + 0.8 else { continue }
             out.append(find(s, id: out.count, isSure(s, top, in: look) ? .sure : .maybe, rivals.filter { $0.score > s.score - 0.8 }.map { parts[$0.part].id }, in: look))
+            if out.last?.certainty == .sure { sure += 1 }
         }
-        // Weak guesses only help as long as there is nothing better.
-        let least: Float = out.contains { $0.certainty == .sure } ? 0 : out.contains { $0.score > -0.5 } ? -0.5 : -1
+        let least: Float = sure > 0 ? 0 : out.contains { $0.score > -0.5 } ? -0.5 : -1
         return Array(out.filter { $0.certainty == .sure || $0.score > least }.prefix(quantity + 2))
     }
 

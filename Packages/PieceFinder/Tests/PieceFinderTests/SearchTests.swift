@@ -48,6 +48,20 @@ import simd
 
     @Test(arguments: [16, 17]) func absentPiecesAreNotMadeUp(id: Int) { #expect(!Self.finder.find(id, in: Self.look).contains { $0.certainty == .sure }) }
 
+    /// Two of them lie on the table, but something has only changed around one.
+    @Test func searchAroundAChange() throws {
+        let (near, far) = (Toy.pixel(Self.piece(10, -90, 60, 20), Self.camera), Toy.pixel(Self.piece(10, 40, -55, 111), Self.camera)), size = SIMD2<Float>(Float(Toy.size.x), Float(Toy.size.y))
+        let cells = (0..<(Glance.columns * Glance.rows)).map { k in simd_distance((SIMD2(Float(k % Glance.columns), Float(k / Glance.columns)) + 0.5) / SIMD2(Float(Glance.columns), Float(Glance.rows)) * size, near) < 20 }
+        let found = Self.finder.find(10, in: Self.look, near: cells).filter { $0.certainty == .sure }
+        #expect(found.contains { simd_distance($0.middle, near) < 4 } && !found.contains { simd_distance($0.middle, far) < 60 })
+        #expect(Self.finder.find(10, in: Self.look, near: cells.map { _ in false }).isEmpty)
+    }
+
+    @Test func oneOfTwoCanBeEnough() {
+        #expect(Self.finder.find(10, in: Self.look).count { $0.certainty == .sure } == 2)
+        #expect(Self.finder.find(10, in: Self.look, enough: 1).count { $0.certainty == .sure } == 1)
+    }
+
     @Test func outlineGoesAroundThePiece() throws {
         let f = try #require(Self.finder.find(11, in: Self.look).first), line = f.outline
         // Twice the area by the shoelace formula; a plate 2 × 4 covers 512 mm².

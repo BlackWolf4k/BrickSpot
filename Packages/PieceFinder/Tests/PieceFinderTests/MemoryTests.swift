@@ -1,0 +1,111 @@
+import Testing
+import simd
+@testable import PieceFinder
+
+@Suite struct MemoryTests {
+    /// A light table with dark pieces of 40 × 40 pixels at the given places.
+    private func table(_ pieces: [SIMD2<Int>]) -> Glance {
+        var p = Photo(width: 640, height: 480, pixels: .init(repeating: SIMD4(210, 210, 210, 255), count: 640 * 480))
+        for m in pieces { for y in (m.y - 20)..<(m.y + 20) { for x in (m.x - 20)..<(m.x + 20) { p.pixels[y * 640 + x] = SIMD4(60, 60, 60, 255) } } }
+        return Glance(p)
+    }
+
+    private func place(_ m: SIMD2<Int>, isSure: Bool = true) -> Place {
+        let size = SIMD2<Float>(640, 480), c = SIMD2(Float(m.x), Float(m.y))
+        return Place(isSure: isSure, outline: [SIMD2(-20, -20), SIMD2(20, -20), SIMD2(20, 20), SIMD2(-20, 20)].map { (c + $0) / size }, middle: c / size, wasSure: isSure)
+    }
+
+    private let a = SIMD2(100, 100), b = SIMD2(300, 200), c = SIMD2(500, 400)
+
+    /// Adds what a search for a part brings, as the app does it.
+    private func learn(_ memory: inout TableMemory, _ places: [Place], of part: Int, isFlash: Bool = false) throws { memory.learn(places, from: try #require(memory.errand(for: part, isFlash: isFlash))) }
+
+    @Test func placesCountUntilSomethingChangesThere() throws {
+        var memory = TableMemory()
+        memory.begin(table([a, b, c]))
+        try learn(&memory, [place(a), place(b)], of: 7)
+        #expect(memory.places(of: 7, now: table([a, b, c])) == [place(a), place(b)])
+        #expect(memory.count(of: [7, 8], now: table([a, b, c])) == 1)
+        // One of them is taken away; another part of the table does not matter.
+        #expect(memory.places(of: 7, now: table([b])) == [place(b)])
+        // A new look at the table forgets it for good, even if something of the same shape comes to lie there again.
+        memory.begin(table([b, c]))
+        #expect(memory.places(of: 7, now: table([a, b, c])) == [place(b)])
+        memory.forget()
+        #expect(memory.places(of: 7, now: table([a, b, c])).isEmpty)
+    }
+
+    @Test func onlyWhatHasChangedIsSearchedAgain() throws {
+        var memory = TableMemory()
+        #expect(memory.errand(for: 1, isFlash: false) == nil)
+        memory.begin(table([a, b]))
+        #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil)
+        try learn(&memory, [place(a)], of: 1)
+        #expect(memory.errand(for: 1, isFlash: false) == nil)
+        // The flash has not been there yet, and neither has a search for the other part.
+        #expect(memory.errand(for: 1, isFlash: true) != nil && memory.errand(for: 2, isFlash: false) != nil)
+        // A piece has come to the table; only the place where it lies is new.
+        memory.begin(table([a, b, c]))
+        let cells = try #require(memory.errand(for: 1, isFlash: false)?.cells)
+        #expect(cells.share(within: place(c).outline) == 1 && cells.share(within: place(a).outline) == 0 && cells.count(where: { $0 }) < 40)
+        try learn(&memory, [place(c)], of: 1)
+        #expect(Set(memory.places(of: 1, now: table([a, b, c])).map(\.middle)) == Set([place(a), place(c)].map(\.middle)))
+        // A search that had found enough may have missed something.
+        memory.learn([place(a)], from: try #require(memory.errand(for: 5, isFlash: false)), isComplete: false)
+        #expect(try #require(memory.errand(for: 5, isFlash: false)).cells == nil)
+        // Nothing has changed since then.
+        memory.begin(table([a, b, c]))
+        #expect(memory.errand(for: 1, isFlash: false) == nil)
+        memory.forget()
+        memory.begin(table([a, b, c]))
+        #expect(try #require(memory.errand(for: 1, isFlash: false)).cells == nil)
+    }
+
+    @Test func theFlashSettlesDoubts() throws {
+        var memory = TableMemory()
+        let now = table([a, b, c])
+        memory.begin(now)
+        try learn(&memory, [place(a), place(b, isSure: false)], of: 1)
+        #expect(memory.places(of: 1, now: now) == [place(a), place(b, isSure: false)])
+        // One doubt less, and another one; what was sure stays.
+        try learn(&memory, [place(b), place(c, isSure: false)], of: 1, isFlash: true)
+        #expect(memory.places(of: 1, now: now) == [place(b), place(a), place(c, isSure: false)])
+        // After the flash, room light only adds what it is sure of.
+        try learn(&memory, [place(a, isSure: false), place(b, isSure: false)], of: 2, isFlash: true)
+        try learn(&memory, [place(b), place(c, isSure: false)], of: 2)
+        #expect(memory.places(of: 2, now: now) == [place(b), place(a, isSure: false)])
+    }
+
+    @Test func lateFindsCountWhereNothingHasChanged() throws {
+        var memory = TableMemory()
+        memory.begin(table([a, b]))
+        let old = try #require(memory.errand(for: 1, isFlash: false))
+        memory.begin(table([b]))
+        memory.learn([place(a), place(b)], from: old)
+        #expect(memory.places(of: 1, now: table([b])) == [place(b)])
+        // The camera was moved in the meantime, so they are of no use at all.
+        memory.forget()
+        memory.learn([place(b)], from: old)
+        #expect(memory.places(of: 1, now: table([b])).isEmpty)
+    }
+
+    @Test func whatSomebodySaysComesFirst() throws {
+        var memory = TableMemory()
+        let now = table([a, b, c])
+        memory.begin(now)
+        try learn(&memory, [place(a), place(b)], of: 1)
+        let later = try #require(memory.errand(for: 3, isFlash: false))
+        let wrong = memory.tell(place(a), of: 1, isThere: false, now: now), missed = memory.tell(place(c), of: 1, isThere: true, now: now)
+        #expect(memory.places(of: 1, now: now) == [place(c), place(b)])
+        #expect(memory.isConfirmed(place(c), of: 1) && !memory.isConfirmed(place(a), of: 1) && !memory.isConfirmed(place(c), of: 2))
+        // Only for as long as the piece lies there.
+        #expect(memory.places(of: 1, now: table([a, b])) == [place(b)])
+        memory.takeBack(wrong)
+        memory.takeBack(missed)
+        #expect(memory.places(of: 1, now: now) == [place(a), place(b)])
+        // Searches go on, however much is said in the meantime.
+        for _ in 0..<3 { _ = memory.tell(place(c), of: 2, isThere: true, now: now) }
+        memory.learn([place(c)], from: later)
+        #expect(memory.places(of: 3, now: now) == [place(c)])
+    }
+}
