@@ -24,6 +24,9 @@ public final class Finder: Sendable {
 
         /// Whether it can be looked for at all.
         public var isKnown: Bool { shape != nil || isFlexible }
+
+        /// Whether it is made of clear plastic.
+        public var isClear: Bool { shape?.isClear ?? false }
     }
 
     /// A place where a part seems to lie.
@@ -94,10 +97,11 @@ public final class Finder: Sendable {
     func sightings(_ k: Int, in look: Look, near cells: [Bool]? = nil) -> [Sighting] {
         guard let shape = parts[k].shape else { return [] }
         _ = evidence(nil, in: look)
-        let found = Array(look.scene.search(shape, evidence: evidence(parts[k].color, in: look), near: cells).prefix(shape.isClear ? 90 : 30))
+        let fits = look.scene.search(shape, evidence: evidence(parts[k].color, in: look), near: cells)
+        // Clear pieces are full of lines, and hardly any of their fits is far off.
+        let found = shape.isClear ? Array(fits.apart(0.75).prefix(90)) : fits
         let all = Parallel.map(found.count) { Sighting(part: k, fit: found[$0], score: score(found[$0], k, in: look)) }.filter { $0.score > -8 }.sorted { $0.score > $1.score }
-        guard shape.isClear else { return all }
-        // Several for each place, and only one piece can lie there.
+        // Several for each place, and only one piece can lie there. What was learned tells best which of them is right.
         var out: [Sighting] = []
         for s in all where out.count < 30 && !out.contains(where: { $0.fit.view.overlap(s.fit.view) > 0.35 }) { out.append(s) }
         return out
@@ -107,13 +111,13 @@ public final class Finder: Sendable {
     func polished(_ s: Sighting, in look: Look) -> Sighting {
         let scene = look.scene, shape = parts[s.part].shape!, evidence = evidence(parts[s.part].color, in: look), at = s.fit.placement.at
         let q = s.fit.placement.turn * shape.poses[s.fit.pose].turn.inverse, yaw = 2 * atan2(q.imag.z, q.real)
-        let fits = Parallel.map(8) { i -> Fit? in
+        let fits = Parallel.map(8) { i -> Sighting? in
             let a = yaw + Float(i) * .pi / 4, d = SIMD2(cos(a), sin(a)) * (i % 2 == 0 ? 1 : 1.4)
             let g = Guess(pose: s.fit.pose, angle: yaw, at: scene.overhead(SIMD3(at.x + d.x, at.y + d.y, 0)) + scene.center, score: 0)
-            return scene.fit(shape, g, evidence: evidence).flatMap { $0.view.overlap(s.fit.view) > 0.6 ? $0 : nil }
+            guard let fit = scene.fit(shape, g, evidence: evidence), fit.view.overlap(s.fit.view) > 0.6 else { return nil }
+            return Sighting(part: s.part, fit: fit, score: score(fit, s.part, in: look))
         }
-        guard let best = fits.compactMap({ $0 }).max(by: { $0.marks.total < $1.marks.total }), best.marks.total > s.fit.marks.total + 1 else { return s }
-        return Sighting(part: s.part, fit: best, score: score(best, s.part, in: look))
+        return ([s] + fits.compactMap(\.self)).max { $0.score < $1.score }!
     }
 
     // MARK: Other parts at the same place
@@ -175,7 +179,7 @@ public final class Finder: Sendable {
             guard let fit = scene.fit(shape, g, evidence: evidence(parts[k].color, in: look)), fit.view.overlap(f.view) > 0.6 else { return nil }
             return Sighting(part: k, fit: fit, score: score(fit, k, in: look))
         }
-        return Dictionary(grouping: fits.compactMap { $0 }, by: \.part).values.map { $0.max { $0.fit.marks.total < $1.fit.marks.total }! }.filter { $0.score > -8 }
+        return Dictionary(grouping: fits.compactMap { $0 }, by: \.part).values.map { $0.max { $0.score < $1.score }! }.filter { $0.score > -8 }
             .map { $0.score > s.score - 6 && !parts[$0.part].hasShape(of: part) ? polished($0, in: look) : $0 }.sorted { $0.score > $1.score }
     }
 
@@ -235,8 +239,8 @@ public final class Finder: Sendable {
         guard let k = parts.firstIndex(where: { $0.id == id }) else { return [] }
         guard parts[k].shape != nil else { return parts[k].isFlexible ? cables(k, in: look) : [] }
         let quantity = parts[k].quantity, limit = sureChance(parts[k].color, look.source), least = min(limit, Rules.fair)
-        // What hardly matches would not be shown, whatever else may lie there.
-        let all = Array(sightings(k, in: look, near: cells).prefix(quantity + 6).prefix { $0.score >= 0 })
+        // What hardly matches would not be shown, whatever else may lie there. But a little more is often to be gained by laying it over again.
+        let all = Array(sightings(k, in: look, near: cells).prefix(quantity + 6).prefix { $0.score >= -2 })
         // Most of the time goes into comparing each place with everything else that may lie there. A few at once keep all cores busy.
         var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = []
         for i in stride(from: 0, to: all.count, by: Self.atOnce) where !Task.isCancelled {

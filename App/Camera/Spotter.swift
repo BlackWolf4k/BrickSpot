@@ -440,7 +440,7 @@ final class Spotter {
 
     /// Whether there is still something to be searched for a piece.
     private func isUnfinished(_ q: Quest, _ s: Seen) -> Bool {
-        q.elements.contains { e in places(of: e.id).count(where: \.isSure) < q.left && s.views.contains { memory.errand(for: e.id, isFlash: $0.isFlash) != nil } }
+        q.elements.contains { e in places(of: e.id).count(where: \.isSure) < q.left && s.views.contains { memory.errand(for: e.id, isFlash: $0.isFlash, thorough: true) != nil } }
     }
 
     /// Only if room light does not show enough, and not again and again while somebody is working at the table.
@@ -458,6 +458,11 @@ final class Spotter {
 
     /// Whether fewer of a part are sure than the open page needs.
     private func isShort(_ n: ManualIndex.Need) -> Bool { places(of: n.element).count(where: \.isSure) < n.count }
+
+    /// The same for the open page and the pieces that somebody looks for.
+    private func isShort(_ id: Int) -> Bool {
+        needs.contains { $0.element == id && isShort($0) } || quests.contains { q in q.elements.contains { $0.id == id } && places(of: id).count(where: \.isSure) < q.left }
+    }
 
     /// So many parts are searched for at the same time when nobody is waiting: while the graphics processor compares one with the whole table,
     /// the processor lays others exactly over their places.
@@ -486,15 +491,15 @@ final class Spotter {
             for (i, id) in parts.enumerated() {
                 if i >= Self.atOnce { await group.next(); refresh() }
                 guard !Task.isCancelled else { return }
-                group.addTask { await self.search(id, in: v, finder) }
+                group.addTask { await self.search(id, in: v, finder, thorough: self.isShort(id)) }
             }
             for await _ in group { refresh() }
         }
     }
 
-    /// Searches a picture for a part. Where nothing has changed since the last time, there is nothing to be done.
-    private func search(_ id: Int, in v: View, _ finder: Finder) async {
-        guard !Task.isCancelled, let errand = memory.errand(for: id, isFlash: v.isFlash), let found = await Self.find(errand, in: v.look, finder) else { return }
+    /// Searches a picture for a part. Where nothing has changed since the last time, there is nothing to be done, unless it is to be `thorough`.
+    private func search(_ id: Int, in v: View, _ finder: Finder, thorough: Bool = false) async {
+        guard !Task.isCancelled, let errand = memory.errand(for: id, isFlash: v.isFlash, thorough: thorough), let found = await Self.find(errand, in: v.look, finder) else { return }
         // It is worth knowing even if somebody asks for something else by now, as long as it is still the same table.
         if !Task.isCancelled || memory.isCurrent(errand) { memory.learn(found.map { Place($0, in: v.size) }, from: errand) }
     }

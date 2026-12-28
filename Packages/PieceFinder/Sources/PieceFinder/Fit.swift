@@ -165,16 +165,22 @@ extension SearchScene {
         return m
     }
 
-    /// Finds the places where the piece fits best, one entry per place; if `cells` of a `Glance` are given, only around those. Clear pieces are
-    /// full of lines, which makes it hard to tell which of several fits at one place is right, so those that differ enough are all kept.
+    /// Lays the piece over the places where it may be, as exactly as it can, those with the most in common with the photo first; if `cells` of a
+    /// `Glance` are given, only around those. There are several fits for most places, and the first of them is not always the right one.
     func search(_ shape: Shape, evidence: Evidence, near cells: [Bool]? = nil) -> [Fit] {
         let tiles = cells.map { tiles(touching: $0, shape) }
         // Fewer tries are enough for large pieces, which do not hide among others.
         let guesses = scan(shape, colors: evidence.map, tiles: tiles, limit: min(shape.radius < 30 ? 240 : shape.radius < 45 ? 150 : 70, (tiles?.count ?? .max / 6) * 6))
-        let fits = Parallel.map(guesses.count) { fit(shape, guesses[$0], evidence: evidence) }.compactMap { $0 }.sorted { $0.marks.total > $1.marks.total }
-        let least: Float = shape.isClear ? 0.1 : 0.15, most: Float = shape.isClear ? 0.75 : 0.35
+        let fits = Parallel.map(guesses.count) { fit(shape, guesses[$0], evidence: evidence) }.compactMap { $0 }
+        return fits.filter { $0.marks.share > (shape.isClear ? 0.1 : 0.15) }.sorted { $0.marks.total > $1.marks.total }
+    }
+}
+
+extension [Fit] {
+    /// The first of each place: those that share no more than this with one before them.
+    func apart(_ most: Float) -> [Fit] {
         var out: [Fit] = []
-        for f in fits where f.marks.share > least && !out.contains(where: { $0.view.overlap(f.view) > most }) { out.append(f) }
+        for f in self where !out.contains(where: { $0.view.overlap(f.view) > most }) { out.append(f) }
         return out
     }
 }

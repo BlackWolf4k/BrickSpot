@@ -72,11 +72,12 @@ public struct TableMemory: Sendable {
     public mutating func flash() { flashed = current }
 
     /// What there is to search for a part, in the picture that was taken now or in the last photo with flash; nothing if that has been done. The
-    /// search of a photo with flash takes in what room light showed then, so in room light only what has changed since is left to be done.
-    public func errand(for part: Int, isFlash: Bool) -> Errand? {
+    /// search of a photo with flash takes in what room light showed then, so in room light only what has changed since is left to be done. But
+    /// now and then room light clearly shows a piece that the flash does not: a `thorough` search in room light goes through all of it once.
+    public func errand(for part: Int, isFlash: Bool, thorough: Bool = false) -> Errand? {
         let moment = isFlash ? flashed : current
         guard let now = moments[moment] else { return nil }
-        let last = [searched[Search(part: part, isFlash: true)], isFlash ? nil : searched[Search(part: part, isFlash: false)]].compactMap(\.self).max()
+        let last = [isFlash || !thorough ? searched[Search(part: part, isFlash: true)] : nil, isFlash ? nil : searched[Search(part: part, isFlash: false)]].compactMap(\.self).max()
         guard let last, let then = moments[last] else { return Errand(part: part, isFlash: isFlash, cells: nil, moment: moment) }
         let cells = now.changes(since: then)
         return last < moment && cells.contains(true) ? Errand(part: part, isFlash: isFlash, cells: cells, moment: moment) : nil
@@ -90,21 +91,27 @@ public struct TableMemory: Sendable {
     public mutating func learn(_ finds: [Place], from errand: Errand) {
         let part = errand.part
         guard let then = moments[errand.moment] else { return }
+        let old = known[part] ?? []
+        func isUnseen(_ k: Known, by others: [Known]) -> Bool { !k.isFlash && !others.contains { $0.isFlash && $0.place.isSame(as: k.place) } }
         // Something may have changed there since the picture was taken.
         var seen = Changes(now: moments[current] ?? then, moments)
-        let new = finds.filter { seen.isUntouched($0, since: errand.moment) }.map { Known(place: $0, moment: errand.moment, isFlash: errand.isFlash) }
-        let old = known[part] ?? [], isSettled = !errand.isFlash && searched[Search(part: part, isFlash: true)] == errand.moment
-        func isUnseen(_ k: Known, by others: [Known]) -> Bool { !k.isFlash && !others.contains { $0.isFlash && $0.place.isSame(as: k.place) } }
+        var new = finds.filter { seen.isUntouched($0, since: errand.moment) }.map { Known(place: $0, moment: errand.moment, isFlash: errand.isFlash) }
         /// Whether this search has nothing to say about a place: it did not look there, or something has changed there after the picture.
         func isOld(_ k: Known) -> Bool {
             errand.cells?.share(within: k.place.outline) == 0 || k.moment > errand.moment && moments[k.moment].map { $0.changes(since: then).isOther(within: k.place.outline) } ?? false
         }
-        var sure = (new + old).filter(\.place.isSure), doubts = ((isSettled ? [] : new) + old.filter { !errand.isFlash || isOld($0) }).filter { !$0.place.isSure }
-        if isSettled || errand.isFlash {
-            let denied = sure.filter { k in isSettled ? k.moment == errand.moment && isUnseen(k, by: old) : !isOld(k) && isUnseen(k, by: new) }
-            sure.removeAll { k in denied.contains { $0.place == k.place } }
-            doubts += denied.map { Known(place: $0.place.doubted, moment: $0.moment, isFlash: false) }
+        /// Sure in room light, but not seen by the flash.
+        var denied: [Known] = []
+        if errand.isFlash {
+            denied = (new + old).filter { $0.place.isSure && !isOld($0) && isUnseen($0, by: new) }
+        } else if let photo = searched[Search(part: part, isFlash: true)].flatMap({ moments[$0] }) {
+            // Where something has changed since the photo, it has no say.
+            let cells = then.changes(since: photo), settled = new.filter { cells.share(within: $0.place.outline) == 0 && (!$0.place.isSure || isUnseen($0, by: old)) }
+            denied = settled.filter(\.place.isSure)
+            new.removeAll { k in settled.contains { $0.place == k.place } }
         }
+        let sure = (new + old).filter { k in k.place.isSure && !denied.contains { $0.place == k.place } }
+        let doubts = (new + old.filter { !errand.isFlash || isOld($0) }).filter { !$0.place.isSure } + denied.map { Known(place: $0.place.doubted, moment: $0.moment, isFlash: false) }
         var out: [Known] = []
         for k in sure + doubts where !out.contains(where: { $0.place.isSame(as: k.place) }) { out.append(k) }
         known[part] = out

@@ -127,7 +127,7 @@ extension Finder {
         var found: [(shape: Shape, fit: Fit)] = []
         for k in rulers.prefix(16) {
             let shape = parts[k].shape!
-            for f in look.scene.search(shape, evidence: evidence(parts[k].color, in: look)) where f.marks.share > share && f.marks.outline > outline && !found.contains(where: { $0.fit.view.overlap(f.view) > 0.2 }) { found.append((shape, f)) }
+            for f in look.scene.search(shape, evidence: evidence(parts[k].color, in: look)).apart(0.35) where f.marks.share > share && f.marks.outline > outline && !found.contains(where: { $0.fit.view.overlap(f.view) > 0.2 }) { found.append((shape, f)) }
             if found.count >= most { break }
         }
         return look.scene.anchors(found)

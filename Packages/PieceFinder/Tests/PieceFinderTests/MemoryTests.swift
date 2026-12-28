@@ -110,6 +110,34 @@ import simd
         #expect(memory.errand(for: 2, isFlash: true) != nil)
     }
 
+    /// If pieces are missing, room light is searched all over, and may add what the flash does not show.
+    @Test func roomLightAddsToThePhoto() throws {
+        var memory = TableMemory()
+        let d = SIMD2(100, 400), now = table([a, b, c, d])
+        memory.begin(now)
+        memory.flash()
+        try learn(&memory, [place(a), place(b, isSure: false)], of: 1, isFlash: true)
+        #expect(memory.errand(for: 1, isFlash: false) == nil)
+        let all = try #require(memory.errand(for: 1, isFlash: false, thorough: true))
+        #expect(all.cells == nil)
+        // One place that both know, one that settles a doubt, one that is new, and a doubtful one that does not count.
+        memory.learn([place(a), place(b), place(c), place(d, isSure: false)], from: all)
+        #expect(Set(memory.places(of: 1, now: now).filter(\.isSure).map(\.middle)) == Set([place(a), place(b)].map(\.middle)))
+        #expect(memory.places(of: 1, now: now).filter { !$0.isSure } == [place(c).doubted])
+        // Once is enough, until something changes; then both have to look there, and the photo has no say in it.
+        #expect(memory.errand(for: 1, isFlash: false, thorough: true) == nil)
+        let more = SIMD2(500, 100), later = table([a, b, c, d, more])
+        memory.begin(later)
+        let cells = try #require(memory.errand(for: 1, isFlash: false, thorough: true)?.cells)
+        #expect(cells.share(within: place(more).outline) == 1 && cells.share(within: place(c).outline) == 0)
+        try learn(&memory, [place(more)], of: 1)
+        #expect(memory.places(of: 1, now: later).filter(\.isSure).count == 3)
+        // The next photo has the last word.
+        memory.flash()
+        memory.learn([place(a), place(b), place(c), place(more)], from: try #require(memory.errand(for: 1, isFlash: true)))
+        #expect(memory.places(of: 1, now: later).filter(\.isSure).count == 4)
+    }
+
     /// What goes into a table that somebody has checked: all they said, the lights they left alone, and nothing that has changed since.
     @Test func checkedTablesHoldAllMarks() throws {
         var memory = TableMemory()
