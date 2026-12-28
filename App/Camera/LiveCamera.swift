@@ -80,8 +80,16 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
     /// Whether to keep the last seconds in memory.
     func film(_ isOn: Bool) { queue.async { [self] in isFilming = isOn; if !isOn { film?.end(); film = nil } } }
 
-    /// The last seconds as a video file; nil unless `film` was called before.
-    func clip(seconds: Double) async -> Data? { await withCheckedContinuation { done in queue.async { [self] in done.resume(returning: film?.clip(seconds: seconds)) } } }
+    /// The last seconds as a video file; nothing unless `film` was called before. They are safe as soon as this returns, even if the camera is
+    /// switched off next.
+    func clip(seconds: Double) -> AsyncStream<Data> {
+        let (clips, sink) = AsyncStream.makeStream(of: Data.self)
+        queue.async { [self] in
+            if let clip = film?.clip(seconds: seconds) { sink.yield(clip) }
+            sink.finish()
+        }
+        return clips
+    }
 
     func still(flash: Bool) async -> Photo? { await photo(flash: flash).flatMap { Photo(file: $0.file) } }
 

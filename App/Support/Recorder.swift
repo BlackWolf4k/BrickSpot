@@ -49,7 +49,7 @@ final class Recorder {
                     if words.last == "flash" { await keep(await camera.photo(flash: true)?.file, "\(name)_flash.jpg") }
                     // The last pieces of the film take a moment to be complete.
                     try? await Task.sleep(for: .seconds(seconds / 2 + 2.5))
-                    await keep(await camera.clip(seconds: seconds), "\(name).mp4")
+                    for await film in camera.clip(seconds: seconds) { await keep(film, "\(name).mp4") }
                     camera.film(false)
                 case "wide":
                     // Both cameras of an iPhone at the same time; a Mac gets to see the second one as Desk View only.

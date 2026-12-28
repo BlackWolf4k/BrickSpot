@@ -119,7 +119,9 @@ final class Spotter {
     /// Pieces that were picked up a short time ago.
     @ObservationIgnored private var pickups: [Pickup] = []
     /// A clip that is still being filmed.
-    @ObservationIgnored private var clip: (name: String, task: Task<Void, Never>)?
+    @ObservationIgnored private var clip: (name: String, camera: LiveCamera, end: Task<Void, Never>)?
+    /// Hands over what was said, one thing after the other, because a report may take back the one before it.
+    @ObservationIgnored private var sending: Task<Void, Never>?
     /// When somebody last did something, here or on the table.
     @ObservationIgnored private var lastStir = ContinuousClock.now
     #if DEBUG
@@ -590,21 +592,32 @@ final class Spotter {
     private static let clipLength = (before: 9.0, after: 5.0)
 
     /// Films along while calibrating, so that a clip can show what happened before. All of it stays in memory.
-    private func film() { (camera.feed as? LiveCamera)?.film(isCalibrating && Storage.depot != nil) }
+    private func film() {
+        if !isCalibrating { cutClip() }
+        (camera.feed as? LiveCamera)?.film(isCalibrating && Storage.depot != nil)
+    }
 
     /// Keeps a clip of what is happening right now; returns its name, or nothing if nobody films.
     private func keepClip() -> String? {
-        guard isCalibrating, let depot = Storage.depot, let live = camera.feed as? LiveCamera else { return nil }
+        guard isCalibrating, Storage.depot != nil, let live = camera.feed as? LiveCamera else { return nil }
         // One clip can show several things.
         if let clip { return clip.name }
         let name = Storage.name(at: .now)
-        clip = (name, Task {
+        clip = (name, live, Task {
             // The film lags a little behind.
             try? await Task.sleep(for: .seconds(Self.clipLength.after + 2))
-            if let data = await live.clip(seconds: Self.clipLength.before + Self.clipLength.after) { await depot.keep(data, as: name + ".mp4", on: .recordings) }
-            clip = nil
+            if !Task.isCancelled { cutClip() }
         })
         return name
+    }
+
+    /// Ends the clip here and sends it, also if it was meant to go on for a little.
+    private func cutClip() {
+        guard let clip else { return }
+        self.clip = nil
+        clip.end.cancel()
+        let clips = clip.camera.clip(seconds: Self.clipLength.before + Self.clipLength.after)
+        hand { for await data in clips { await Storage.depot?.keep(data, as: clip.name + ".mp4", on: .recordings) } }
     }
 
     private func sourcesChanged() {
@@ -613,6 +626,7 @@ final class Spotter {
     }
 
     private func close(for reason: CameraLink.State = .waking) {
+        cutClip()
         survey?.cancel()
         metering?.cancel()
         metering = nil
@@ -623,11 +637,12 @@ final class Spotter {
         forgetTable()
     }
 
-    /// The app is about to end.
-    func stop() {
+    /// The app is about to end. Before it does, what was said has to be handed over, which this returns.
+    func stop() -> Task<Void, Never>? {
         work?.cancel()
         ahead?.cancel()
         close()
+        return sending
     }
 
     private func forgetTable() {
@@ -750,7 +765,14 @@ final class Spotter {
         #if DEBUG
         sent.append(report.kind.rawValue)
         #endif
-        Task.detached(priority: .utility) { await ReportBook.shared.add(report, photos: photos) }
+        hand { await ReportBook.shared.add(report, photos: photos) }
+    }
+
+    private func hand(_ work: @escaping @Sendable () async -> Void) {
+        sending = Task.detached(priority: .utility) { [sending] in
+            await sending?.value
+            await work()
+        }
     }
 
     /// What there is to say about a place of the picked piece, and the pictures of that moment.

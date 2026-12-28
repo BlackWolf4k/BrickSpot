@@ -21,20 +21,39 @@ nonisolated enum Storage {
 
 /// Lets nothing get lost when the app quits: it disappears at once, but only ends when everything it has collected is where it belongs.
 final class Goodbye: NSObject, NSApplicationDelegate {
-    /// Switches off whatever must not go on unseen.
-    var onQuit: () -> Void = {}
+    /// Switches off whatever must not go on unseen, and returns what still has to be handed over.
+    var onQuit: () -> Task<Void, Never>? = { nil }
+
+    /// Nobody can see the app while it waits, so that must not take forever.
+    private nonisolated static let patience = Duration.seconds(60)
+    private var isOver = false
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let depot = Storage.depot else { return .terminateNow }
-        onQuit()
+        let rest = onQuit()
         for window in app.windows { window.orderOut(nil) }
+        // The main queue may be what the app is quitting from. Nothing below may need it, or both would wait for each other.
         Task.detached {
+            await rest?.value
             // The other computer may have to wake up first.
-            _ = await depot.finish(within: .seconds(60))
-            // The main queue may be what the app is quitting from, and would wait for itself.
-            RunLoop.main.perform(inModes: [.common, .modalPanel]) { MainActor.assumeIsolated { app.reply(toApplicationShouldTerminate: true) } }
-            CFRunLoopWakeUp(CFRunLoopGetMain())
+            _ = await depot.finish(within: Self.patience)
+            self.end(app)
+        }
+        // In case a camera does not let go.
+        Task.detached {
+            try? await Task.sleep(for: Self.patience)
+            self.end(app)
         }
         return .terminateLater
+    }
+
+    private nonisolated func end(_ app: NSApplication) {
+        RunLoop.main.perform(inModes: [.common, .modalPanel]) {
+            MainActor.assumeIsolated {
+                if !self.isOver { app.reply(toApplicationShouldTerminate: true) }
+                self.isOver = true
+            }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }
