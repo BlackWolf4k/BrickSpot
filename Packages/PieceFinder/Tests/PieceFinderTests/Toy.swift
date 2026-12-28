@@ -60,6 +60,19 @@ enum Toy {
 
     static func camera(distance: Float = 318) -> TableCamera { TableCamera(focal: 1387, center: SIMD2(Float(size.x), Float(size.y)) / 2, distance: distance) }
 
+    /// The same photo with the noise that cameras add when it gets darker.
+    static func noisy(_ p: Photo, seed: UInt32) -> Photo {
+        var p = p, state = seed &* 2_654_435_761 | 1
+        for i in p.pixels.indices {
+            state ^= state << 13
+            state ^= state >> 17
+            state ^= state << 5
+            let v = p.pixels[i], n = Int32(state % 25) - 12
+            p.pixels[i] = SIMD4(UInt8(clamping: Int32(v.x) + n), UInt8(clamping: Int32(v.y) + n), UInt8(clamping: Int32(v.z) + n), v.w)
+        }
+        return p
+    }
+
     /// A photo as the live camera hands it over.
     static func frame(_ p: Photo) -> CVPixelBuffer? {
         var made: CVPixelBuffer?

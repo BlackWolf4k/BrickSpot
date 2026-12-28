@@ -130,6 +130,33 @@ import simd
         #expect(!meter.light.isNotably(differentFrom: before, by: 2), "\(before) and then \(meter.light)")
     }
 
+    /// Noise makes areas come and go, but as long as nothing happens, nothing has to be searched again.
+    @Test func lightIsSteady() throws {
+        let picture = Self.tiles(contrast: 1.2)
+        var meter = LightMeter(), lights: [TableLight] = []
+        for seed in 1...13 {
+            meter = Self.finder.follow(meter, try #require(Toy.frame(Toy.noisy(picture, seed: UInt32(seed)))))
+            lights.append(meter.light)
+        }
+        #expect(lights.allSatisfy { !$0.isNotably(differentFrom: lights[0], by: 2) }, "\(lights)")
+    }
+
+    /// Nothing that was seen during a flash counts afterwards. What was known before does.
+    @Test func lightAfterFlash() throws {
+        let usual = try #require(Toy.frame(Self.tiles(contrast: 1))), flash = try #require(Toy.frame(Self.tiles(contrast: 0.7)))
+        var meter = Self.finder.follow(LightMeter(), usual)
+        let before = meter.light
+        meter = Self.finder.follow(meter, usual)
+        var spoilt = Self.finder.follow(meter, flash)
+        #expect(spoilt.light.isNotably(differentFrom: before, by: 2))
+        // The app does not look during a flash, and forgets what it has seen before.
+        spoilt = meter
+        spoilt.startAnew()
+        #expect(spoilt.light == before)
+        for _ in 0..<5 { spoilt = Self.finder.follow(spoilt, usual) }
+        #expect(!spoilt.light.isNotably(differentFrom: before), "\(before) and then \(spoilt.light)")
+    }
+
     /// From pieces that lie flat follows how high the camera is, whatever it was believed to be.
     @Test(arguments: [300, 340] as [Float]) func cameraHeight(distance: Float) throws {
         var many = Self.pieces

@@ -105,6 +105,7 @@ final class Spotter {
     /// How the light falls on the table, measured all the time, and how it was when it last mattered.
     @ObservationIgnored private var meter = LightMeter()
     @ObservationIgnored private var metering: Task<Void, Never>?
+    @ObservationIgnored private var isMetering = true
     @ObservationIgnored private var lighting = TableLight()
     /// The user was not happy with what room light showed.
     @ObservationIgnored private var insistsOnFlash = false
@@ -407,6 +408,10 @@ final class Spotter {
             #if DEBUG
             flashCount += 1
             #endif
+            // During the flash, and until the camera has got over it, the live picture says nothing about the light in the room. Nothing of what
+            // the light meter has collected may be left then.
+            isMetering = false
+            defer { meter.startAnew(); isMetering = true }
             let still = await feed.still(flash: true)
             // The camera needs a moment to get over the flash.
             guard let still, let after = await camera.calm(), let frame = feed.frame, !Task.isCancelled else { return }
@@ -455,9 +460,9 @@ final class Spotter {
         while !Task.isCancelled {
             try? await Task.sleep(for: camera.rhythm.time(of: Rhythm.light))
             // An arm has colours of its own, and in the dark or while the camera rests there is nothing to measure.
-            guard !Task.isCancelled, let s = seen, !s.views.isEmpty, phase != .paused, let frame = feed.frame, let now = Glance(frame), !now.changes(since: s.glance).reachesIn else { continue }
+            guard !Task.isCancelled, isMetering, let s = seen, !s.views.isEmpty, phase != .paused, let frame = feed.frame, let now = Glance(frame), !now.changes(since: s.glance).reachesIn else { continue }
             let new = await Self.measured(meter, frame, finder)
-            if !Task.isCancelled { meter = new }
+            if !Task.isCancelled, isMetering { meter = new }
         }
     }
 
