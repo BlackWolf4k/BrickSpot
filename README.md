@@ -14,7 +14,7 @@ Double-click `BrickSpot.app`. It opens the manual in the `Manuals` folder by its
 
 ## Set up the camera
 
-1. Put a plain white sheet on the table and spread the bricks on it. They may touch, but what lies under another piece cannot be found.
+1. Put a plain white sheet on the table and spread the bricks on it. They may touch, but what lies under another piece cannot be found. The colour of the lamp hardly matters, but the sheet does: on dark wood, most bricks are not found.
 2. Hold the iPhone above them, 30 to 45 cm high, pointing straight down. Up to about 60 cm works, but fewer pieces are found.
 3. Keep Wi-Fi and Bluetooth on. The iPhone shows up as a camera by itself (Apple calls this Continuity Camera).
 4. The first time, BrickSpot asks which camera to use and remembers the answer.
@@ -32,9 +32,9 @@ The left half shows one page of the manual, the right half the live picture. As 
 | look for a piece | click it in a drawing, a parts box or the parts list |
 | say which part a piece in the manual is | right-click it |
 | put a piece away | Esc, a click on an empty spot, or turn the page |
-| say that a light is right | double-click it, or simply take the piece |
-| say that a light is wrong | right-click it and choose "Wrong Piece" |
-| say that a brick was missed | double-click the brick |
+| say that a light is right | take the piece, or double-click the light* |
+| say that a light is wrong | right-click it and choose "Wrong Piece"* |
+| say that a brick was missed | double-click the brick* |
 | turn pages | arrow keys, space bar, two-finger swipe, mouse wheel, or a click at the left or right edge |
 | jump | slider at the bottom edge, ⌘↑ for the first step, ⌘L for the parts list |
 | zoom | pinch, or ⌘+ and ⌘−; ⌘0 fits the page to the window |
@@ -44,35 +44,45 @@ The left half shows one page of the manual, the right half the live picture. As 
 | forget everything and search again, with flash | ⌘R |
 | turn the live picture | ⌘T |
 | switch the flash off for good | Camera > Use the Flash When Needed |
+| open the settings | ⌘, |
+
+\* While Calibrate is on, see "Settings".
 
 **In the drawings, only the pieces from the step's parts box can be clicked**, and never more of a part than the box says. If the app is not sure which one it is, it asks, and offers only parts from that box. Your answer counts for every drawing that shows the piece.
 
-**A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same. Take a piece, and its light goes out and is counted.
+**A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same.
 
-What you say about the lights can be kept, with the pictures of that moment, so that the search can be improved with it. See "What is collected".
+**When you take a piece**, its light goes out and it is counted. If it turns up again somewhere on the table within 30 seconds, you only moved it or had a look at it: the count goes back, and nothing is learned from it.
+
+### Settings
+
+- **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
+- **Calibrate** lets you say with clicks whether lights are right, wrong or missing. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. See "What is collected".
 
 ## How a piece is found
 
-1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about three seconds, is remembered, and is checked again in the background.
-2. **The light.** Three times a second the app measures how the light falls on the bricks compared with the white table: how bright and how full of contrast they look, how much light they mirror, and whether it has a tint. For this it takes evenly coloured areas with sharp edges, a quarter of the picture at a time. The colours it looks for follow the result.
-3. **The edges.** The search takes a single frame, evens out the light and finds all edges. Then it lays the exact outline of the part on them: every side it can lie on, in every direction. The shape comes from the LDraw parts library.
+1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about two seconds, is remembered, and is checked again in the background.
+2. **The light.** Three times a second the app measures how the light falls on the bricks compared with the white table: how bright and how full of contrast they look, how much light they mirror, and whether it has a tint. For this it takes evenly coloured areas with sharp edges, a quarter of the picture at a time, and remembers the last three looks at the whole picture. The colours it looks for follow the result. A sudden change counts at once, small ones only if they last. During a flash nothing is measured, and what was remembered is dropped.
+3. **The edges.** The search takes a single frame, evens out the light and finds all edges. Then it lays the exact outline of the part on them: every side it can lie on, in every direction. The shape comes from the LDraw parts library. This is the bulk of the work, and the graphics processor does it.
 4. **The colours.** For every place that is left, it compares the pixels inside the outline with the colour of the part, and those outside with the table and with other colours. This does not depend on closed edges, because the edge between two touching bricks of the same colour is often invisible.
 5. **Look-alikes.** Similar parts of the set are laid over the same place. Only if none of them fits about as well is the light a solid one.
 6. **The flash.** It is only used after a click, if room light does not show enough certain places. The photo with flash and the live picture are then judged together.
 
 What was found is remembered until something changes at that spot. The app glances at the live picture six times a second, shrunk to 64 × 48 points, to notice that. After ten minutes without any change, the camera rests.
 
+The manual side works in a different way: it lays the same 3D shapes over the lines of the drawings, which are exact, so nothing had to be learned from examples there. The two sides share the shapes, the colours and the list of parts.
+
 ### Numbers to change
 
-How the camera works, for example for a better phone, in `App/Camera/Capture.swift`:
+How the camera works, in `App/Camera/Capture.swift`. The first two are also in the settings window:
 
 | Name | Now | Meaning |
 |---|---|---|
-| `width`, `height` | 1920 × 1440 | largest live picture to use |
-| `framesPerSecond` | 24 | how smooth the live picture is; the search does not depend on it |
-| `glancePause` | 160 ms | time between two glances that notice changes |
-| `searchPause` | 800 ms | how long the table has to be still before a new picture is searched |
-| `lightPause` | `searchPause` / 2.5 | time between two measurements of the light |
+| `size` | 1920 × 1440 | largest live picture to use |
+| `framesPerSecond` | 24 | how smooth the live picture is; the search takes single frames |
+| `glance` | 4 frames | from one glance that notices changes to the next: 0.17 s at 24 per second |
+| `search` | 20 frames | how long the table has to be still before a new picture is searched: 0.83 s |
+| `light` | `search` / 2.5 | from one measurement of the light to the next: 0.33 s |
 | `restsAfter`, `restsUnseenAfter` | 10 min, 3 min | when the camera rests; the second counts if the window is out of sight |
 
 Which places light up, in `Packages/PieceFinder/Sources/PieceFinder/Rules.swift`:
@@ -88,7 +98,9 @@ The match says how closely the picture fits the part. The chance also takes into
 
 After changing a number, run `./build-app.sh`.
 
-An iPhone 14 offers a Mac 1920 × 1440 at most, at 30 or 60 frames per second. That is as wide as 1080p and shows a third more of the table.
+An iPhone 14 offers a Mac 1920 × 1440 at most, at up to 60 frames per second. That is as wide as 1080p and shows a third more of the table.
+
+BrickSpot uses one camera of the iPhone only. A Mac gets the wide-angle one as "Desk View", but then the iPhone takes both pictures through that same lens, so they show no depth.
 
 ## What is collected
 
@@ -99,7 +111,9 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 ```
 
 - `host` is what you would type after `sftp`. The connection has to work without a password, because BrickSpot uses the `ssh` of macOS with your own settings. macOS may ask once whether BrickSpot may use the local network.
+- `path` is a folder that exists already. BrickSpot makes the folders `reports` and `recordings` in it.
 - Everything goes there straight from memory. No picture is written to the disk of this Mac.
+- While Calibrate is on, every report comes with a clip: 9 seconds before it and 5 after. The film of the last 20 seconds is only kept in memory.
 - The folder is a ring: when it is full, the oldest files make room for new ones. A fifth of the space is for `reports`, the rest for `recordings`, so that long recordings never push out what you said.
 - If the NAS sleeps, the files wait in memory, and BrickSpot tries again. When you quit, it disappears at once, but only ends when everything is there, or after a minute.
 - The file is not part of the git repository.
@@ -109,9 +123,9 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 ## What to expect
 
 - **Manual:** only the building pages are analysed (10 to 201 in set 10367). Covers, advertising and explanations are just shown. Of the 1,170 pieces in the parts boxes, 1,081 (92 %) can be clicked in a drawing. The rest can be clicked in the box itself. A third of them are clear orange pieces, which are hard to tell from what shines through them.
-- **Camera:** tested on four tables with 394 labelled pieces. For 147 of the 172 kinds of part on them, the first light is right. Of the solid lights, 258 of 261 are right, of the dashed ones 36 of 49. These tables also served to tune the search. On tables it has not learned from, 144 of the 172 first lights were right.
-- **Flash:** 95 of those 172 kinds needed it. For the others, the live picture is enough.
-- **Time:** an open page is searched in 2 to 5 seconds. After that, its pieces light up at once. A piece that has not been searched for yet takes about half a second, or 1 to 2.5 seconds with flash.
+- **Camera:** tested on four tables with 394 labelled pieces. For 148 of the 172 kinds of part on them, the first light is right. Of the solid lights, 252 of 254 are right, of the dashed ones 37 of 49. These tables also served to tune the search. On a fifth one, which it had never seen, 57 of 101 labelled pieces got a solid light and 8 a dashed one, and 5 lights were on something else. Almost half of those that stayed dark were clear orange, and many others lay half under other pieces.
+- **Flash:** 98 of those 172 kinds needed it. For the others, the live picture is enough.
+- **Time:** on an M2, an open page is searched in 1 to 2 seconds. After that, its pieces light up at once. A piece that has not been searched for yet takes about a quarter of a second, or 1 to 2 seconds with flash.
 - **Look-alikes:** some parts look the same from above, for example a plate 1 × 2 and a tile 1 × 2 that lie upside down. They get a dashed light, or none.
 - **Missing shapes:** the library has none for the two black wings (6483067) and the sword (6295400), so these cannot be lit up. The orange cable (6553759) is found by its colour and length.
 - Page 9 (the minifigure) has no numbered steps, so its drawings cannot be clicked. Its parts are in the parts list on pages 204 to 206.
