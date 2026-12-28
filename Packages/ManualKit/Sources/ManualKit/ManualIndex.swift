@@ -4,7 +4,7 @@ import Foundation
 /// Everything the app needs to know which part is under the pointer, on any page of a manual.
 public struct ManualIndex: Codable, Sendable {
     /// Raised whenever recognition changes, so old files are rebuilt instead of trusted.
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     /// One entry of the parts list at the back of the manual.
     public struct Element: Codable, Sendable, Hashable, Identifiable {
@@ -38,6 +38,8 @@ public struct ManualIndex: Codable, Sendable {
         public let isCertain: Bool
         /// Pieces with the same number are the same physical piece in different drawings.
         public let identity: Int
+        /// What can be seen of it, as closed lines; packed.
+        let outline: Data
     }
 
     public struct Drawing: Codable, Sendable {
@@ -71,7 +73,7 @@ extension ManualIndex.Drawing {
         width = d.drawing.width
         height = d.drawing.height
         map = PieceMap.packed(d.pieceOfPixel)
-        pieces = d.pieces.map { .init(candidates: $0.candidates, isCertain: $0.isCertain, identity: $0.origin) }
+        pieces = zip(d.pieces, d.outlines).map { .init(candidates: $0.candidates, isCertain: $0.isCertain, identity: $0.origin, outline: Contour.packed($1)) }
     }
 
     /// Piece per pixel, -1 where there is paper or something built in an earlier step.

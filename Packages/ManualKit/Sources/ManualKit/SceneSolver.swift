@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// The new surfaces of a building drawing, ready to be explained by whole parts.
 final class Scene: @unchecked Sendable {
@@ -26,11 +27,14 @@ final class Scene: @unchecked Sendable {
     /// Where two new faces meet; `a` and `b` are their positions in `faces`.
     struct Border: Sendable { var a: Int32, b: Int32, x: Int16, y: Int16 }
     let borders: [Border]
+    /// The lines of the drawing.
+    let plate: FitPlate
 
     /// `candidates` lists for every group the step's parts (by position) that have its colour; empty for old groups.
     init(_ a: DrawingAnalysis, candidates: [[Int]], lights: [Float], tints: [Int], partCount: Int, scale: Float, zoom: Float = 1) {
         let map = a.faces, w = map.width, h = map.height, groups = a.groups
         width = w; height = h
+        plate = a.plate
         self.zoom = zoom
         mirrored = groups.camera.mirrored
         let cap = Float.pi * View.studRadius * View.studRadius * 3.96 * scale * scale * zoom * zoom
@@ -94,6 +98,28 @@ final class Scene: @unchecked Sendable {
 
     deinit { pixels.deallocate() }
 
+    /// For every kind of side, where one of a part may be seen: 2 where the drawing shows its colour in the right shade, 1 where a line runs. Half resolution.
+    func fill(for part: Int, light: Float) -> [[UInt8]] {
+        let w = plate.width, h = plate.height
+        var out = [[UInt8]](repeating: [UInt8](repeating: 0, count: w * h), count: 7)
+        let ok = fitting.map { $0[part] }
+        let range = [(1, Float(1)), (2, mirrored ? 0.956 : 0.925), (3, mirrored ? 1.018 : 1.035)].map { k, f -> (Int, ClosedRange<Float>) in let e = light * f, d = max(4, e * 0.034); return (k, light > 0 ? (e - d)...(e + d) : 0...255) }
+        for y in 0..<min(h, height / 2) { for x in 0..<min(w, width / 2) {
+            let v = pixels[(2 * y + 1) * width + 2 * x + 1], what = v >> 10 & 7, i = y * w + x
+            switch what {
+            case What.overlay, What.ink: for k in 1...6 { out[k][i] = 1 }
+            case What.small, What.large, What.cap:
+                guard ok[Int(v >> 13)] else { continue }
+                let l = Float(v & 255), side = Int(v >> 8 & 3)
+                for (k, r) in range where r.contains(l) && (side == 0 || side == k) && what != What.cap { out[k][i] = 2 }
+                out[4][i] = 2; out[6][i] = 2
+                if what != What.large { out[5][i] = 2 }
+            default: break
+            }
+        } }
+        return out
+    }
+
     /// Where parts may lie to explain just these faces.
     func anchor(of list: [Int]) -> Anchor? {
         guard let first = list.first else { return nil }
@@ -126,8 +152,18 @@ struct SceneSolver: Sendable {
         /// New faces it explains, as positions in the scene's list.
         var faces: [Int]
         var bits: SIMD4<UInt64>
+        /// The same without slivers, which neighbours may share.
+        var core: SIMD4<UInt64>
         var x: Int, y: Int, view: Int
         var visible: Float
+        /// Set if the part's exact shape lies on the lines of the drawing.
+        var pose: Pose?
+    }
+
+    /// The exact shape of a part where it lies in a drawing.
+    final class Pose: Sendable {
+        let entry: Int, fit: FitPlate.Fit, stencil: Stencil
+        init(entry: Int, fit: FitPlate.Fit, stencil: Stencil) { self.entry = entry; self.fit = fit; self.stencil = stencil }
     }
 
     struct Piece: Sendable {
@@ -140,6 +176,8 @@ struct SceneSolver: Sendable {
         var area: Float
         /// How believable that part is where it lies; 0 is a perfect fit.
         var fit: Float = -.infinity
+        /// Where exactly it lies.
+        var pose: Pose?
     }
 
     /// A part the step calls for.
@@ -176,7 +214,7 @@ struct SceneSolver: Sendable {
         for a in scene.anchors where !parts.indices.contains(where: { p in sizes[p].contains { a.bounds.width <= $0.x && a.bounds.height <= $0.y } }) {
             anchors += scene.faces.indices.filter { scene.faces[$0].group == a.group && scene.faces[$0].area > 150 }.prefix(24).compactMap { scene.anchor(of: [$0]) }
         }
-        let options = placements(scene, parts, at: anchors)
+        let options = placements(scene, parts, at: anchors, known: exact(scene, parts))
         let (pieces, left) = solve(scene, parts, options, sizes)
         // Pieces that were grouped together hide each other's corners; look again at what remained.
         let rest = left.compactMap { scene.anchor(of: $0) }.filter { $0.area > 120 }
@@ -225,7 +263,7 @@ struct SceneSolver: Sendable {
             switch step {
             case .part(let k):
                 let o = options[k], main = o.faces[0], mine = o.faces + (extra[k] ?? [])
-                pieces.append(Piece(faces: mine.map { scene.faces[$0].face }, ranking: alternatives(main, o.part), isExplained: true, area: mine.reduce(0) { $0 + scene.faces[$1].area }, fit: o.score))
+                pieces.append(Piece(faces: mine.map { scene.faces[$0].face }, ranking: alternatives(main, o.part), isExplained: true, area: mine.reduce(0) { $0 + scene.faces[$1].area }, fit: o.score, pose: o.pose))
             case .free(let face, let part):
                 let mine = best.freeFaces[face] ?? [face]
                 left.append(mine)
@@ -238,7 +276,7 @@ struct SceneSolver: Sendable {
 
     /// Share of some pixels that lies inside a placed part.
     private func coverage(_ o: Placement, _ samples: [SIMD2<Int16>], _ scene: Scene, _ parts: [Wanted]) -> Float {
-        let s = store.stencils(of: parts[o.part].entry, mirrored: scene.mirrored, zoom: scene.zoom)[o.view]
+        let s = o.pose?.stencil ?? store.stencils(of: parts[o.part].entry, mirrored: scene.mirrored, zoom: scene.zoom)[o.view]
         var inside = 0
         for p in samples {
             let x = Int(p.x) - o.x, y = Int(p.y) - o.y
@@ -258,10 +296,25 @@ struct SceneSolver: Sendable {
     private struct Search {
         let scene: Scene, parts: [Wanted], options: [Placement], byFace: [[Int]], count: Int, sizes: [[SIMD2<Int>]], unexplained: (Float, Int) -> Float, older: (Float) -> Float
 
-        struct State { var used = SIMD4<UInt64>(repeating: 0), left: [Int16], total: Float = 0, picks: [Pick] = [], freeFaces: [Int: [Int]] = [:] }
+        struct State { var used = SIMD4<UInt64>(repeating: 0), core = SIMD4<UInt64>(repeating: 0), left: [Int16], total: Float = 0, picks: [Pick] = [], freeFaces: [Int: [Int]] = [:] }
 
         func bit(_ f: Int) -> SIMD4<UInt64> { var v = SIMD4<UInt64>(repeating: 0); v[f >> 6] = 1 << UInt64(f & 63); return v }
         func has(_ s: SIMD4<UInt64>, _ f: Int) -> Bool { s[f >> 6] >> UInt64(f & 63) & 1 == 1 }
+
+        /// What it costs that two parts both explain some faces. Narrow ones along the border can go either way, others cannot.
+        func sharing(_ faces: SIMD4<UInt64>) -> Float? {
+            var area: Float = 0
+            for k in 0..<4 {
+                var bits = faces[k]
+                while bits != 0 {
+                    let a = scene.faces[k << 6 + bits.trailingZeroBitCount].area / (scene.zoom * scene.zoom)
+                    guard a < 170 else { return nil }
+                    area += a
+                    bits &= bits - 1
+                }
+            }
+            return area < 260 ? area / 70 : nil
+        }
 
         func apply(_ s: State, _ p: Pick) -> State? {
             var t = s
@@ -276,16 +329,17 @@ struct SceneSolver: Sendable {
                     }
                     mine.append(m)
                 }
-                for m in mine { t.used |= bit(m) }
+                for m in mine { t.used |= bit(m); t.core |= bit(m) }
                 t.freeFaces[f] = mine
                 return mine.reduce(0) { $0 + scene.faces[$1].area }
             }
             switch p {
             case .part(let k):
                 let o = options[k]
-                guard s.left[o.part] > 0, (o.bits & s.used) == SIMD4(repeating: 0) else { return nil }
+                guard s.left[o.part] > 0, let shared = sharing(o.core & s.core) else { return nil }
                 t.used |= o.bits
-                t.total += o.score - (Int(s.left[o.part]) > parts[o.part].seen ? 0 : 1)
+                t.core |= o.core
+                t.total += o.score - shared - (Int(s.left[o.part]) > parts[o.part].seen ? 0 : 1)
                 t.left[o.part] -= 1
             case .free(let f, let part):
                 guard s.left[part] > 0 else { return nil }
@@ -334,9 +388,10 @@ struct SceneSolver: Sendable {
                 for (v, s) in stencils.enumerated() {
                     // Skip views that could only show a small part of the piece.
                     guard let at = place(s, a, scene, ok, scene.light[f]) else { continue }
-                    guard var q = account(s, at, scene, ok, scene.light[f]) else { continue }
+                    var none: [Int]?
+                    guard var q = account(s, at, scene, ok, scene.light[f], like: &none) else { continue }
                     q.part = p; q.view = v
-                    q.score -= s.rarity
+                    q.score -= s.rarity + (s.isExact ? Self.looseCost : 0)
                     mine.append(q)
                 }
                 mine.sort { $0.score > $1.score }
@@ -346,6 +401,90 @@ struct SceneSolver: Sendable {
             }
         }
         return out
+    }
+
+    /// What it costs to lay an exact shape somewhere without its lines agreeing.
+    private static let looseCost: Float = 3
+
+    /// Lays the exact shapes of the step's parts over the lines and colours of the drawing.
+    func exact(_ scene: Scene, _ parts: [Wanted]) -> [Placement] {
+        var out: [Placement] = []
+        for (p, part) in parts.enumerated() {
+            let sights = store.sights.sights(of: part.entry, mirrored: scene.mirrored)
+            let faces = scene.faces.indices.filter { scene.fitting[$0][p] }
+            guard !sights.isEmpty, let first = faces.first, let mesh = store.sights.meshes[part.entry] else { continue }
+            let box = faces.dropFirst().reduce(scene.faces[first].bounds) { $0.union(scene.faces[$1].bounds) }, light = scene.light[first], ok = scene.fitting.map { $0[p] }, isClear = store.isClear[part.entry]
+            let area = PixelRect(x: box.x - 14, y: box.y - 14, width: box.width + 28, height: box.height + 28)
+            let spots = scene.plate.search(sights, in: area, zooms: scene.zoom * (scene.plate.camera.nearness > 0 ? 0.9 : 0.93)...scene.zoom * (scene.plate.camera.nearness > 0 ? 1.12 : 1.08), fill: scene.fill(for: p, light: isClear ? 0 : light), least: 0.42, limit: 64)
+            var fits: [FitPlate.Fit] = []
+            for s in spots {
+                let f = scene.plate.refined(s, sights[s.sight], usual: scene.zoom, slack: 0.04)
+                if f.share > 0.3, !fits.contains(where: { $0.sight == f.sight && simd_distance($0.at, f.at) < 1.5 }) { fits.append(f) }
+            }
+            fits.sort { $0.share > $1.share }
+            var mine: [Placement] = []
+            for f in fits.prefix(20) {
+                let sight = sights[f.sight], (view, corner) = PartView.laid(mesh, sight, f, camera: scene.plate.camera)
+                let s = Stencil(view, isUpright: sight.turn.isUpright, showsUnderside: sight.showsUnderside, isExact: true, tolerance: 2), at = SIMD2(Int32(corner.x + s.corner.x), Int32(corner.y + s.corner.y))
+                var like: [Int]? = []
+                guard var q = account(s, at, scene, ok, light, isLoose: false, isClear: isClear, like: &like) else { continue }
+                q.part = p; q.view = f.sight
+                q.score -= s.rarity + lineCost(scene, sight, f, s, at, q.faces, like: like!, isClear: isClear, habit: store.sights.habits[part.entry])
+                q.pose = Pose(entry: part.entry, fit: f, stencil: s)
+                mine.append(q)
+            }
+            mine.sort { $0.score > $1.score }
+            for m in mine.prefix(10) where m.score > -9 { out.append(m) }
+        }
+        return out
+    }
+
+    /// What it costs that lines of the part are not drawn although they should be in view, and that lines are drawn where it has none.
+    private func lineCost(_ scene: Scene, _ sight: PartSight, _ f: FitPlate.Fit, _ s: Stencil, _ at: SIMD2<Int32>, _ mine: [Int], like: [Int], isClear: Bool, habit: LineHabit) -> Float {
+        // How much a line counts next to each face.
+        var isMine = [Float](repeating: 0, count: scene.faces.count)
+        for f in like { isMine[f] = 0.6 }
+        for f in mine { isMine[f] = 1 }
+        let plate = scene.plate, w = scene.width, h = scene.height
+        /// The part's own surface shows at a pixel.
+        func shows(_ q: SIMD2<Float>) -> Float {
+            let x = Int(q.x), y = Int(q.y)
+            guard x >= 0, y >= 0, x < w, y < h else { return 0 }
+            let v = scene.pixels[y * w + x]
+            return v >> 10 & 7 >= Scene.What.small ? isMine[Int(v >> 13)] : 0
+        }
+        var isKnown = [Bool](repeating: false, count: s.width * s.height), seen: Float = 0, missing: Float = 0
+        let step = max(1, sight.samples.count / 400)
+        for k in stride(from: 0, to: sight.samples.count, by: 1) {
+            let x = sight.samples[k], q = plate.camera.place(x.at, from: f.at, zoom: f.zoom), cx = Int(q.x) - Int(at.x), cy = Int(q.y) - Int(at.y)
+            for yy in max(0, cy - 2)...max(0, min(s.height - 1, cy + 2)) { for xx in max(0, cx - 2)...max(0, min(s.width - 1, cx + 2)) { isKnown[yy * s.width + xx] = true } }
+            guard k % step == 0 else { continue }
+            let v = simd_normalize(plate.camera.direction(x.along, at: q)), side = SIMD2(-v.y, v.x) * 2.6
+            let weight = max(shows(q + side), shows(q - side))
+            guard weight > 0 else { continue }
+            let px = Int(q.x), py = Int(q.y)
+            // Nobody knows what is under a red outline or an arrow.
+            if px >= 0, py >= 0, px < w, py < h, scene.pixels[py * w + px] >> 10 & 7 == Scene.What.overlay { continue }
+            let length = x.length * Float(step) * weight
+            seen += length
+            if plate.lines.offset(from: q, along: v, reach: 1.8) == nil { missing += length }
+        }
+        var stray: Float = 0
+        for y in 0..<s.height { for x in 0..<s.width where !isKnown[y * s.width + x] && s.room[y * s.width + x] >= 2 {
+            let X = x + Int(at.x), Y = y + Int(at.y)
+            guard X > 1, Y > 1, X < w - 2, Y < h - 2 else { continue }
+            let k = plate.lines.number[Y * w + X]
+            guard k >= 0, !plate.lines.points[Int(k)].isOverlay else { continue }
+            let p = plate.lines.points[Int(k)], side = SIMD2(-p.along.y, p.along.x) * 2.6
+            stray += min(shows(p.at + side), shows(p.at - side))
+        } }
+        guard seen > 0 else { return 0 }
+        // In pixels at the usual size. More lines say more, but beyond a point they only repeat how the shape and the print differ.
+        let scale = simd_length(plate.camera.axes[2]), drawn = seen * scale, weight = min(45, 0.13 * drawn)
+        let gone = max(0, missing / seen - min(0.4, habit.missing) - 0.05 - 6 / drawn)
+        // Through clear plastic, lines behind it show as well, and its own are pale.
+        if isClear { return min(6, 0.6 * weight * max(0, gone - 0.1)) }
+        return min(9, weight * gone) + min(9, weight * max(0, stray / f.zoom / drawn - min(0.3, habit.stray) - 0.03 - 6 / drawn))
     }
 
     private struct Count { var good: Int32 = 0, paper: Int32 = 0, conflict: Int32 = 0, hidden: Int32 = 0
@@ -389,7 +528,7 @@ struct SceneSolver: Sendable {
     }
 
     @inline(__always)
-    private static func count(_ samples: UnsafeBufferPointer<Stencil.Sample>, _ at: SIMD2<Int32>, _ scene: Scene, _ ok: UnsafeBufferPointer<Bool>, _ low: SIMD8<Int32>, _ high: SIMD8<Int32>, _ visit: ((Int, Bool, UInt8, UInt32) -> Void)? = nil) -> Count {
+    private static func count(_ samples: UnsafeBufferPointer<Stencil.Sample>, _ at: SIMD2<Int32>, _ scene: Scene, _ ok: UnsafeBufferPointer<Bool>, _ low: SIMD8<Int32>, _ high: SIMD8<Int32>, isClear: Bool = false, _ visit: ((Int, Bool, UInt8, UInt32) -> Void)? = nil) -> Count {
         var c = Count()
         let w = scene.width, h = scene.height, px = scene.pixels
         for p in samples {
@@ -402,7 +541,7 @@ struct SceneSolver: Sendable {
             let face = Int(v >> 13)
             guard ok[face] else { c.hidden += 1; continue }
             var agrees = true
-            if what == Scene.What.cap { agrees = p.kind >= PartView.Kind.cap }
+            if isClear {} else if what == Scene.What.cap { agrees = p.kind >= PartView.Kind.cap }
             else if p.kind >= PartView.Kind.cap { agrees = what == Scene.What.small }
             else {
                 let l = Int32(v & 255), side = UInt8(v >> 8 & 3)
@@ -448,13 +587,13 @@ struct SceneSolver: Sendable {
     }
 
     /// Works out which faces a stencil explains where it lies, and how believable that is.
-    private func account(_ s: Stencil, _ at: SIMD2<Int32>, _ scene: Scene, _ ok: [Bool], _ light: Float) -> Placement? {
+    private func account(_ s: Stencil, _ at: SIMD2<Int32>, _ scene: Scene, _ ok: [Bool], _ light: Float, isLoose: Bool = true, isClear: Bool = false, like: inout [Int]?) -> Placement? {
         let mirrored = scene.mirrored
         var low = SIMD8<Int32>(repeating: 0), high = SIMD8<Int32>(repeating: 255)
         if light > 0 { for (kind, f) in [(1, Float(1)), (2, mirrored ? 0.956 : 0.925), (3, mirrored ? 1.018 : 1.035)] { let e = light * f, d = max(4, e * 0.034); low[kind] = Int32(e - d); high[kind] = Int32(e + d + 0.5) } }
         var agree = [Int: Int32](), disagree = [Int: Int32](), studless = [Int: Int32](), stray = [Int: Int32]()
         let c = ok.withUnsafeBufferPointer { ok in s.samples.withUnsafeBufferPointer { samples in
-            Self.count(samples, at, scene, ok, low, high) { face, agrees, kind, what in
+            Self.count(samples, at, scene, ok, low, high, isClear: isClear) { face, agrees, kind, what in
                 if agrees { agree[face, default: 0] += 1; return }
                 disagree[face, default: 0] += 1
                 if kind == PartView.Kind.cap, what == Scene.What.large { studless[face, default: 0] += 1 }
@@ -475,6 +614,10 @@ struct SceneSolver: Sendable {
             mine.append(f); seen += n; spill += Float(all.count - inside)
         }
         guard !mine.isEmpty else { return nil }
+        // What has just the shade the part should have there but goes on outside is more likely a neighbour than something in front.
+        var alike: Int32 = 0
+        if !isLoose { for (f, n) in agree where n >= 2 * (disagree[f] ?? 0) && n > 5 && !mine.contains(f) { like?.append(f); alike += n } }
+        let core = mine.filter { scene.faces[$0].area >= 60 * scene.zoom * scene.zoom }
         // Slivers and stud tops inside the outline come along with the faces around them.
         let groups = Set(mine.map { scene.faces[$0].group })
         for (f, face) in scene.faces.enumerated() where face.area < 220 && ok[f] && !mine.contains(f) && groups.contains(face.group) && (disagree[f] ?? 0) == 0 {
@@ -485,13 +628,15 @@ struct SceneSolver: Sendable {
         mine.sort()
         var bits = SIMD4<UInt64>(repeating: 0)
         for f in mine where f < 256 { bits[f >> 6] |= 1 << UInt64(f & 63) }
-        let total = Float(c.good + c.conflict + c.hidden), visible = Float(seen) / max(1, total)
+        var solid = SIMD4<UInt64>(repeating: 0)
+        for f in core.isEmpty ? mine : core where f < 256 { solid[f >> 6] |= 1 << UInt64(f & 63) }
+        let total = Float(c.good + c.conflict + c.hidden + alike), visible = Float(seen) / max(1, total)
         // Studs cannot come or go: one that the part has but the drawing does not show on the same surface, or the other way round.
         let perStud = 18 * scene.zoom * scene.zoom, missing = Float(mine.reduce(0) { $0 + (studless[$1] ?? 0) }) / perStud, extra = Float(groups.reduce(0) { $0 + (stray[$1] ?? 0) }) / perStud
         let studs = min(6, 1.3 * missing) + min(5, extra)
         // Paper cannot hide anything; other pieces can.
         var score = -Float(c.paper) * 4 / 25 - Self.covering(visible) - spill * 4 / 60 - studs
-        if score > -9, !s.room.isEmpty { score -= lineCost(s, at, scene, mine) }
-        return Placement(part: 0, score: score, faces: mine, bits: bits, x: Int(at.x), y: Int(at.y), view: 0, visible: visible)
+        if isLoose, score > -9, !s.room.isEmpty { score -= lineCost(s, at, scene, mine) }
+        return Placement(part: 0, score: score, faces: mine, bits: bits, core: solid, x: Int(at.x), y: Int(at.y), view: 0, visible: visible)
     }
 }

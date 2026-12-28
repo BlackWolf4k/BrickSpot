@@ -13,6 +13,14 @@ let commands: [(name: String, arguments: String, needed: Int, meaning: String)] 
     ("steps", "<pdf> [examples]", 1, "whether the pieces found in every step add up to its parts box"),
     ("scene", "<pdf> <folder> <page.step.part>…", 3, "what the solver sees in a drawing and what it makes of it"),
     ("blind", "<pdf> [examples]", 1, "how often a part is recognised by its outline alone"),
+    ("lines", "<pdf>", 1, "which lines of the exact shapes the pictures in the parts boxes show (needs LIBRARY)"),
+    ("poses", "<pdf> [step or page.step.part…]", 1, "where the exact shapes of the parts lie in the drawings (needs LIBRARY)"),
+    ("cameras", "<pdf>", 1, "the perspective of every drawing"),
+    ("enclosed", "<pdf>", 1, "whether what red outlines enclose is what was found to be new"),
+    ("late", "<pdf>", 1, "how often the second fit finds a known place"),
+    ("sizes", "<pdf>", 1, "how large every drawing is"),
+    ("pages", "<pdf> <width> <folder>", 3, "whole pages as grey pictures"),
+    ("lit", "<pdf> <page>", 2, "outlines of everything that lights up on a page (needs a saved index)"),
     ("solids", "<pdf> <folder>", 2, "the bodies read from the parts pictures, and the names of all parts"),
     ("shapes", "<pdf> <library> <folder>", 3, "how well the shapes in the part library match the pictures in the manual"),
     ("catalog", "<pdf> [png]", 1, "the parts list, and what the steps call for"),
@@ -52,8 +60,24 @@ case "import":
     try Diagnostics.importManual(URL(fileURLWithPath: args[2]))
 case "outlines":
     try Diagnostics.outlines(URL(fileURLWithPath: args[2]), page: Int(args[3]) ?? 1, zoom: Double(args[4]) ?? 2, to: URL(fileURLWithPath: args[5]))
+case "enclosed":
+    Diagnostics.enclosed(try ManualSource(url: URL(fileURLWithPath: args[2])))
+case "late":
+    Diagnostics.late(try ManualSource(url: URL(fileURLWithPath: args[2])))
+case "sizes":
+    Diagnostics.sizes(try ManualSource(url: URL(fileURLWithPath: args[2])))
+case "pages":
+    Diagnostics.pages(URL(fileURLWithPath: args[2]), width: Int(args[3]) ?? 800, to: URL(fileURLWithPath: args[4]))
+case "lit":
+    Diagnostics.shapesOnPage(URL(fileURLWithPath: args[2]), page: Int(args[3]) ?? 1)
 case "solids":
     Diagnostics.solids(try ManualSource(url: URL(fileURLWithPath: args[2])), to: URL(fileURLWithPath: args[3]))
+case "lines":
+    Diagnostics.lines(try ManualSource(url: URL(fileURLWithPath: args[2])))
+case "poses":
+    Diagnostics.poses(try ManualSource(url: URL(fileURLWithPath: args[2])), only: Set(args[3...]))
+case "cameras":
+    Diagnostics.cameras(try ManualSource(url: URL(fileURLWithPath: args[2])))
 case "steps":
     Diagnostics.steps(try ManualSource(url: URL(fileURLWithPath: args[2])), examples: args.count > 3 ? Int(args[3]) ?? 20 : 20)
 case "scene":

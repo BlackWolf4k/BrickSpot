@@ -2,21 +2,21 @@ import Foundation
 
 /// A drawing reduced to what the piece finder needs: where the ink is, which colour every flat pixel has, and what is new.
 struct InkMap: Sendable {
-    /// What a pixel can say about a new piece.
-    enum Area { static let background: UInt8 = 0, old: UInt8 = 1, new: UInt8 = 2 }
-
     let width: Int
     let height: Int
     /// True on outline ink, stud sides, arrows and the red outline around new pieces.
     let ink: [Bool]
     let colors: [RGB]
-    let area: [UInt8]
+    /// True on the paper around the model.
+    let isPaper: [Bool]
     /// True on red outlines and green arrows, which are printed over the model.
     let overlay: [Bool]
     /// True on the red outline only.
     let stroke: [Bool]
     /// The drawing marks its new pieces with a red outline.
     let hasOutline: Bool
+    /// How many red lines lie between the picture's edge and each pixel: one means enclosed, two means seen through a gap. Empty without an outline.
+    let level: [UInt8]
 
     /// Near-black areas are stud sides and gaps; black plastic is drawn as a lighter charcoal.
     static let inkLuma = 30
@@ -26,14 +26,15 @@ struct InkMap: Sendable {
         width = w
         height = h
         colors = bitmap.pixels
+        isPaper = faces.labels.map { $0 == FaceMap.background }
         let dark = faces.faces.map { $0.color.luma < Self.inkLuma }
         var ink = faces.labels.map { $0 == FaceMap.ink || ($0 > 0 && dark[Int($0) - 1]) }
         guard overlays else {
             self.ink = ink
             overlay = [Bool](repeating: false, count: n)
             stroke = overlay
-            area = faces.labels.map { $0 == FaceMap.background ? Area.background : Area.new }
             hasOutline = false
+            level = []
             return
         }
 
@@ -52,6 +53,13 @@ struct InkMap: Sendable {
             for yy in max(0, y - 3)...min(h - 1, y + 3) { for xx in max(0, x - 3)...min(w - 1, x + 3) where red[yy * w + xx] && !solidRed[yy * w + xx] { total += Int(tint[yy * w + xx]); count += 1 } }
             stroke[y * w + x] = total >= count * 6
         } }
+        // Where it crosses dark lines or dark plastic it is paler, but it goes on.
+        let pale = bitmap.pixels.map { p -> Bool in
+            let r = Int(p.r), o = Int(max(p.g, p.b))
+            return Int(p.b) >= Int(p.g) - 8 && (r > 80 && r - o > 24 || r - o > 18 && 2 * r > 3 * o)
+        }
+        let solidPale = Self.opened(zip(pale, stroke).map { $0 || $1 }, w, h, radius: 3)
+        Self.grow(&stroke, w, h) { pale[$0] && !solidPale[$0] }
         let strokes = stroke.lazy.filter { $0 }.count
         var overlay = stroke
         for i in 0..<n {
@@ -64,19 +72,39 @@ struct InkMap: Sendable {
         self.ink = ink
 
         hasOutline = strokes > 40
-        var area = faces.labels.map { $0 == FaceMap.background ? Area.background : Area.new }
-        if hasOutline {
-            // Count outline crossings from the edge of the picture inwards: once is new, twice is an old piece seen through a gap.
-            let crossings = Self.crossings(stroke, w, h)
-            for i in 0..<n where area[i] == Area.new && !stroke[i] && crossings[i] % 2 == 0 { area[i] = Area.old }
+        // Count outline crossings from the edge of the picture inwards: once is new, twice is an old piece seen through a gap.
+        level = hasOutline ? Self.crossings(stroke, arrow: zip(overlay, stroke).map { $0 && !$1 }, w, h) : []
+    }
+
+    /// How much of every face lies inside a closed red outline.
+    func enclosed(_ faces: FaceMap) -> [Float] {
+        guard hasOutline else { return [] }
+        var inside = [Int32](repeating: 0, count: faces.faces.count)
+        for (i, f) in faces.labels.enumerated() where f > 0 && level[i] % 2 == 1 { inside[Int(f) - 1] += 1 }
+        return zip(inside, faces.faces).map { Float($0) / Float(max(1, $1.area)) }
+    }
+
+    /// Adds every pixel that `isNext` allows and that touches what is there already, `rounds` times over.
+    private static func grow(_ m: inout [Bool], _ w: Int, _ h: Int, rounds: Int = .max, _ isNext: (Int) -> Bool) {
+        var ring = m.indices.filter { m[$0] }, round = 0
+        while !ring.isEmpty, round < rounds {
+            var next: [Int] = []
+            for i in ring {
+                let x = i % w, y = i / w
+                for yy in max(0, y - 1)...min(h - 1, y + 1) { for xx in max(0, x - 1)...min(w - 1, x + 1) { let j = yy * w + xx; if !m[j], isNext(j) { m[j] = true; next.append(j) } } }
+            }
+            ring = next
+            round += 1
         }
-        self.area = area
     }
 
     /// Smallest number of outline strokes between the picture's edge and each pixel.
-    private static func crossings(_ stroke: [Bool], _ w: Int, _ h: Int) -> [UInt8] {
-        // Close one-pixel gaps so the fill cannot leak through a broken line.
+    private static func crossings(_ stroke: [Bool], arrow: [Bool], _ w: Int, _ h: Int) -> [UInt8] {
+        // Arrows are printed over the line, which goes on underneath.
         var wall = stroke
+        grow(&wall, w, h, rounds: 8) { arrow[$0] }
+        // Close one-pixel gaps so the fill cannot leak through a broken line.
+        let stroke = wall
         for y in 1..<max(1, h - 1) { for x in 1..<max(1, w - 1) where !stroke[y * w + x] {
             let i = y * w + x
             if (stroke[i - 1] && stroke[i + 1]) || (stroke[i - w] && stroke[i + w]) || (stroke[i - w - 1] && stroke[i + w + 1]) || (stroke[i - w + 1] && stroke[i + w - 1]) { wall[i] = true }

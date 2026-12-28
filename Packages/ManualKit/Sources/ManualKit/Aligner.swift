@@ -75,7 +75,7 @@ struct AlignmentPlate: Sendable {
         var lines: [Sample] = [], flats: [Sample] = [], cores: [Sample] = [], counts = [Float](repeating: 0, count: 512), drawn = 0
         for y in 0..<height { for x in 0..<width {
             let i = y * width + x
-            if map.overlay[i] || map.area[i] == InkMap.Area.background { continue }
+            if map.overlay[i] || map.isPaper[i] { continue }
             if let (islands, k) = island, islands.labels[i] != k { continue }
             let p = pixels[i]
             drawn += 1

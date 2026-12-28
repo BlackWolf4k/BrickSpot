@@ -1,6 +1,7 @@
 import AppKit
 import BrickParts
 import ImageIO
+import simd
 
 /// Developer checks behind `manualtool`; the app does not use these.
 public enum Diagnostics {
@@ -564,5 +565,278 @@ extension Diagnostics {
                 print("    part \(r.indexed.drawing.part) \(r.indexed.drawing.width)×\(r.indexed.drawing.height) base \(r.hasBase) outline \(r.analysis.map.hasOutline) new \(new.count) groups \(total(new)) px, old \(old.count) groups \(total(old)) px; found " + r.indexed.pieces.enumerated().map { "\($1.candidates[0])\($1.isCertain ? "" : "?")(\(r.indexed.areas[$0]))" }.joined(separator: " "))
             }
         }
+    }
+}
+
+extension Diagnostics {
+    /// How strong the perspective of every drawing is, worked out from its lines.
+    public static func cameras(_ source: ManualSource) {
+        let s = structure(source), list = drawings(s, source), start = Date()
+        struct Row: Sendable { var text = "", nearness: Float = 0, flat: Float = 0, own: Float = 0, center = SIMD2<Float>.zero, size = 0, lines = 0 }
+        let rows: [Row] = Parallel.map(list.count) { i in
+            let d = list[i], a = DrawingAnalysis(d, scale: View.drawingScale), lines = LineMap(d.bitmap, overlay: a.map.overlay), middle = SIMD2(Float(d.bitmap.width), Float(d.bitmap.height)) / 2
+            let c = DrawingCamera(drawing: a.groups.camera.mirrored, lines: lines)
+            return Row(text: "p\(d.page) step \(d.step).\(d.part) \(d.bitmap.width)×\(d.bitmap.height)\(a.groups.camera.mirrored ? " mirrored" : "")", nearness: c.nearness * 1000, own: c.agreement, center: c.center - middle, size: d.bitmap.width * d.bitmap.height, lines: lines.points.count)
+        }
+        print("\(list.count) drawings in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+        // Angles between the lines and the axes in the middle of every drawing.
+        let angles: [[Float?]] = Parallel.map(list.count) { i in
+            let d = list[i], a = DrawingAnalysis(d, scale: View.drawingScale), lines = LineMap(d.bitmap, overlay: a.map.overlay), middle = SIMD2(Float(d.bitmap.width), Float(d.bitmap.height)) / 2
+            let c = DrawingCamera(drawing: a.groups.camera.mirrored, center: middle)
+            return (0..<3).map { v in
+                var hits: [Float] = []
+                for p in lines.points where !p.isOverlay && simd_distance(p.at, middle) < 160 {
+                    let g = c.axes[v], sine = (g.x * p.along.y - g.y * p.along.x) / simd_length(g) * (simd_dot(g, p.along) < 0 ? -1 : 1)
+                    if abs(sine) < 0.09 { hits.append(asin(sine) * 180 / .pi * (a.groups.camera.mirrored ? -1 : 1)) }
+                }
+                guard hits.count > 60 else { return nil }
+                // The densest half degree.
+                hits.sort()
+                var best = (0, Float(0)), lo = 0
+                for hi in hits.indices { while hits[hi] - hits[lo] > 0.6 { lo += 1 }; if hi - lo > best.0 { best = (hi - lo, hits[(hi + lo) / 2]) } }
+                return best.0 * 6 > hits.count ? best.1 : nil
+            }
+        }
+        for (name, some) in [("large", list.indices.filter { rows[$0].size > 250_000 }), ("medium", list.indices.filter { rows[$0].size > 60_000 && rows[$0].size <= 250_000 }), ("small", list.indices.filter { rows[$0].size <= 60_000 })] {
+            for mirrored in [false, true] { for v in 0..<3 {
+                let all = some.filter { rows[$0].text.contains("mirrored") == mirrored }.compactMap { angles[$0][v] }.sorted()
+                if all.count > 5 { print(name, mirrored ? "mirrored" : "standard", "abc".map(String.init)[v], all.count, String(format: "%.2f %.2f %.2f %.2f %.2f", all[all.count / 10], all[all.count / 4], all[all.count / 2], all[all.count * 3 / 4], all[all.count * 9 / 10])) }
+            } }
+        }
+        for r in rows { print(r.text, String(format: "nearness %.3f center off %.0f,%.0f agreement %.2f lines %d", r.nearness, r.center.x, r.center.y, r.own, r.lines)) }
+        for (name, some) in [("large", rows.filter { $0.size > 250_000 }), ("medium", rows.filter { $0.size > 60_000 && $0.size <= 250_000 }), ("small", rows.filter { $0.size <= 60_000 })] where !some.isEmpty {
+            let near = some.map(\.nearness).filter { $0 > 0 }.sorted(), agree = some.map(\.own).sorted()
+            print("\(name): \(some.count) drawings, with perspective \(near.count), nearness", near.isEmpty ? "" : String(format: "%.3f %.3f %.3f %.3f %.3f", near[near.count / 10], near[near.count / 4], near[near.count / 2], near[near.count * 3 / 4], near[near.count * 9 / 10]), String(format: "agreement %.2f %.2f %.2f", agree[agree.count / 10], agree[agree.count / 2], agree[agree.count * 9 / 10]))
+        }
+    }
+}
+
+extension Diagnostics {
+    /// Lays every part over its own picture and tells which of its lines are drawn there.
+    public static func lines(_ source: ManualSource) {
+        let s = structure(source), recognizer = Recognizer(s, library: library), pictures = recognizer.pictures, start = Date()
+        let store = SightStore(recognizer.models.map(\.mesh)), k = Recognizer.pictureResolution
+        struct Row: Sendable { var text = "", share: Float = 0, off: Float = 0, stray: Float = 0 }
+        let rows: [Row?] = Parallel.map(pictures.count) { i in
+            let p = pictures[i], map = LineMap(p.bitmap, overlay: [Bool](repeating: false, count: p.bitmap.pixels.count)), sights = store.sights(of: i, mirrored: false)
+            guard !sights.isEmpty else { return nil }
+            let camera = DrawingCamera(Camera(scale: k, mirrored: false), center: .zero), middle = SIMD2(Float(p.bitmap.width), Float(p.bitmap.height)) / 2
+            var best = Row(share: -1)
+            for (n, sight) in sights.enumerated() {
+                // The picture fits tightly around the part, which tells where it lies.
+                var low = SIMD2<Float>(repeating: .infinity), high = -low
+                for x in sight.samples { let q = camera.axes * x.at; low = simd_min(low, q); high = simd_max(high, q) }
+                let size = high - low
+                guard abs(size.x - Float(p.bitmap.width)) < 9, abs(size.y - Float(p.bitmap.height)) < 9 else { continue }
+                var at = middle - (low + high) / 2, zoom: Float = 1
+                var hits = 0, off: Float = 0
+                for round in 0..<5 {
+                    var m = simd_float3x3(diagonal: SIMD3(repeating: 1e-3)), r = SIMD3<Float>.zero
+                    hits = 0; off = 0
+                    for x in sight.samples {
+                        let u = camera.axes * x.at, q = at + u * zoom, v = simd_normalize(camera.axes * x.along)
+                        guard let o = map.offset(from: q, along: v, reach: round == 0 ? 5 : round < 3 ? 3 : 2.2) else { continue }
+                        let left = SIMD2(-v.y, v.x), row = SIMD3(left.x, left.y, simd_dot(left, u))
+                        m += simd_float3x3(row * row.x, row * row.y, row * row.z); r += row * o
+                        hits += 1; off += o * o
+                    }
+                    let step = m.inverse * r
+                    if hits > 10 { at += SIMD2(step.x, step.y); zoom += step.z }
+                }
+                let share = Float(hits) / Float(sight.samples.count)
+                guard share > best.share else { continue }
+                // Lines of the picture that the part does not have.
+                var isKnown = [Bool](repeating: false, count: map.width * map.height)
+                for x in sight.samples { let q = at + camera.axes * x.at * zoom, cx = Int(q.x), cy = Int(q.y); for yy in cy - 3...cy + 3 { for xx in cx - 3...cx + 3 where xx >= 0 && yy >= 0 && xx < map.width && yy < map.height { isKnown[yy * map.width + xx] = true } } }
+                let stray = map.points.count { !isKnown[Int($0.at.y) * map.width + Int($0.at.x)] }
+                best = Row(text: "\(i) \(recognizer.models[i].name ?? "?") view \(n) of \(sights.count) zoom \(String(format: "%.3f", zoom)) samples \(sight.samples.count)", share: share, off: (off / Float(max(1, hits))).squareRoot(), stray: Float(stray) / Float(max(1, map.points.count)))
+            }
+            return best
+        }
+        let known = rows.compactMap { $0 }, good = known.filter { $0.share >= 0 }.sorted { $0.share < $1.share }
+        print("views and fits in \(Int(Date().timeIntervalSince(start) * 1000)) ms; \(known.count) parts with a shape, \(known.count - good.count) without a view of the right size")
+        func q(_ v: [Float]) -> String { let a = v.sorted(); return a.isEmpty ? "-" : [0.05, 0.1, 0.25, 0.5, 0.75, 0.9].map { String(format: "%.2f", a[min(a.count - 1, Int(Double(a.count) * $0))]) }.joined(separator: " ") }
+        print("share of the part's lines that are drawn:", q(good.map(\.share))); print("pixels off (300 dpi):", q(good.map(\.off))); print("drawn lines that the part does not have:", q(good.map(\.stray)))
+        for r in good.prefix(24) { print(String(format: "  %.2f off %.2f stray %.2f ", r.share, r.off, r.stray) + r.text) }
+    }
+}
+
+extension Diagnostics {
+    /// For every drawing, what the exact shapes explain: best poses of the step's parts, with the colour areas that they share with something else.
+    public static func poses(_ source: ManualSource, only: Set<String>) {
+        let s = structure(source), recognizer = Recognizer(s, library: library), models = recognizer.models
+        let lock = NSLock()
+        nonisolated(unsafe) var rows: [(String, [Float])] = [], zooms: [Float] = [], shares: [Float] = [], loose: [String: Int] = [:]
+        DrawingIndexer.probe = { d, scene, wanted in
+            guard only.isEmpty || only.contains("\(d.step)") || only.contains("\(d.page).\(d.step).\(d.part)") else { return }
+            let solver = recognizer.solver, options = solver.exact(scene, wanted), pieces = solver.solve(scene, parts: wanted)
+            var out = "p\(d.page) step \(d.step).\(d.part) \(scene.width)×\(scene.height)\(scene.mirrored ? " mirrored" : "") zoom \(String(format: "%.2f", scene.zoom)) near \(String(format: "%.2f", scene.plate.camera.nearness * 1000)), new faces \(scene.faces.count)\n", numbers: [Float] = []
+            for (p, w) in wanted.enumerated() {
+                let mine = options.filter { $0.part == p }.sorted { $0.score > $1.score }
+                out += "   \(w.quantity)× #\(w.entry) \(models[w.entry].name ?? "?")\n"
+                for (k, o) in mine.prefix(only.isEmpty ? 1 : 5).enumerated() {
+                    // How much of the outline's inside lies in areas that go on outside.
+                    let t = o.pose!.stencil
+                    var inside: [Int: Int] = [:], total = 0
+                    for y in 0..<t.height { for x in 0..<t.width where t.room[y * t.width + x] > 0 {
+                        let X = x + o.x, Y = y + o.y
+                        guard X >= 0, Y >= 0, X < scene.width, Y < scene.height else { continue }
+                        total += 1
+                        let v = scene.pixels[Y * scene.width + X]
+                        if v >> 10 & 7 >= Scene.What.small { inside[Int(v >> 13), default: 0] += 1 }
+                    } }
+                    let split = inside.filter { !o.faces.contains($0.key) && scene.fitting[$0.key][p] }.reduce(0) { $0 + $1.value }
+                    out += String(format: "      %5.1f share %.2f off %.2f visible %.2f split %.2f zoom %.3f", o.score, o.pose!.fit.share, o.pose!.fit.off, o.visible, Float(split) / Float(max(1, total)), o.pose!.fit.zoom) + " view \(o.view) at \(Int(o.pose!.fit.at.x)),\(Int(o.pose!.fit.at.y)) faces \(o.faces.count)\n"
+                    if k == 0 { numbers.append(Float(split) / Float(max(1, total))) }
+                }
+            }
+            if !only.isEmpty {
+                out += "   faces " + scene.faces.enumerated().map { "\($0):\(Int($1.area))@\($1.bounds.x),\($1.bounds.y)+\($1.bounds.width)x\($1.bounds.height)g\($1.group)t\(scene.tint[$0])" }.joined(separator: " ") + "\n"
+                for (p, _) in wanted.enumerated() { for o in options.filter({ $0.part == p }).sorted(by: { $0.score > $1.score }).prefix(8) { out += String(format: "   part %d %.1f at %d,%d", p, o.score, Int(o.pose!.fit.at.x), Int(o.pose!.fit.at.y)) + " faces " + o.faces.map { f in f < 256 && o.core[f >> 6] >> UInt64(f & 63) & 1 == 1 ? "\(f)*" : "\(f)" }.joined(separator: " ") + "\n" } }
+            }
+            for p in pieces { out += "   → #\(wanted[p.ranking.first?.part ?? 0].entry) area \(Int(p.area)) \(p.isExplained ? String(format: "fit %.1f", p.fit) : "free") \(p.pose.map { "pose \(Int($0.fit.at.x)),\(Int($0.fit.at.y)) share \(String(format: "%.2f", $0.fit.share))" } ?? "no pose") next \(p.ranking.dropFirst().first.map { String(format: "%.1f", $0.loss) } ?? "-")\n" }
+            lock.withLock {
+                zooms += pieces.compactMap { p in p.pose.flatMap { $0.fit.share > 0.75 ? $0.fit.zoom / scene.zoom : nil } }
+                shares += pieces.compactMap { $0.pose?.fit.share }
+                for p in pieces where !p.isExplained || p.pose == nil { let e = wanted[p.ranking.first?.part ?? 0].entry; loose["#\(e) \(models[e].name ?? "?")", default: 0] += 1; }
+            }
+            lock.withLock { rows.append((out, numbers + [Float(pieces.count), Float(pieces.count { $0.pose != nil }), Float(pieces.count { $0.isExplained })])) }
+        }
+        var final: [String] = [], exact = 0, all = 0
+        try? recognizer.indexer().run(drawings(s, source)) { r in
+            let d = r.indexed.drawing
+            exact += r.indexed.isExact.count { $0 }; all += r.indexed.pieces.count
+            guard only.contains("\(d.step)") || only.contains("\(d.page).\(d.step).\(d.part)") else { return }
+            var area = [Int](repeating: 0, count: r.indexed.pieces.count)
+            for v in r.indexed.pieceOfPixel where v >= 0 { area[Int(v)] += 1 }
+            final.append("p\(d.page) step \(d.step).\(d.part) in the end:" + r.indexed.pieces.enumerated().map { k, p in
+                "\n   #\(p.candidates[0]) \(models[p.candidates[0]].name ?? "?") area \(area[k]) \(p.isNew ? "new" : "kept") \(p.isCertain ? "certain" : "one of \(p.candidates.count)") \(p.basis) \(p.pose.map { "pose \(Int($0.fit.at.x)),\(Int($0.fit.at.y)) share \(String(format: "%.2f", $0.fit.share))" } ?? "no pose")\(r.indexed.isExact[k] ? " exact" : "") lines \(r.indexed.outlines[k].count)"
+            }.joined())
+            // New areas that belong to nothing.
+            let a = r.analysis, w = a.faces.width
+            var owner = [[Int16: Int]](repeating: [:], count: a.faces.faces.count)
+            for (i, f) in a.faces.labels.enumerated() where f > 0 { owner[Int(f) - 1][r.indexed.pieceOfPixel[i], default: 0] += 1 }
+            let open = a.faces.faces.indices.filter { r.isNew[$0] && a.faces.faces[$0].area >= 25 && (owner[$0][-1] ?? 0) * 2 > a.faces.faces[$0].area }.sorted { a.faces.faces[$0].area > a.faces.faces[$1].area }
+            final.append("   left over: " + open.prefix(24).map { f in let x = a.faces.faces[f]; return "\(x.area)@\(x.bounds.x),\(x.bounds.y)+\(x.bounds.width)x\(x.bounds.height)(\(x.color.r),\(x.color.g),\(x.color.b))" }.joined(separator: " "))
+        }
+        for r in rows.sorted(by: { $0.0 < $1.0 }) where !only.isEmpty { print(r.0) }
+        for f in final { print(f) }
+        print("in the end \(all) pieces, \(exact) of them with their exact outline")
+        let split = rows.flatMap { $0.1.dropLast(3) }.sorted()
+        if split.count > 9 { print("split areas inside the best pose of each part:", [0.5, 0.75, 0.9].map { String(format: "%.2f", split[Int(Double(split.count) * $0)]) }) }
+        func q(_ v: [Float], _ f: String) -> String { let a = v.sorted(); return a.isEmpty ? "-" : [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95].map { String(format: f, a[min(a.count - 1, Int(Double(a.count) * $0))]) }.joined(separator: " ") }
+        print("zoom of good poses against that of the drawing:", q(zooms, "%.3f")); print("share of lines of the chosen poses:", q(shares, "%.2f"))
+        print("most often without a pose:", loose.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.prefix(30).map { "\($0.value)× \($0.key)" }.joined(separator: ", "))
+        let n = rows.map { $0.1.suffix(3).map { $0 } }
+        print("pieces", Int(n.reduce(0) { $0 + $1[0] }), "with an exact pose", Int(n.reduce(0) { $0 + $1[1] }), "explained at all", Int(n.reduce(0) { $0 + $1[2] }))
+    }
+}
+
+extension Diagnostics {
+    /// Whole pages as grey pictures, for finding where a screenshot of the app comes from. `width` is that of a page in pixels.
+    public static func pages(_ manual: URL, width: Int, to folder: URL) {
+        guard let document = CGPDFDocument(manual as CFURL) else { return }
+        let first = Int(ProcessInfo.processInfo.environment["FIRST"] ?? "") ?? 1, last = Int(ProcessInfo.processInfo.environment["LAST"] ?? "") ?? document.numberOfPages
+        for n in first...min(last, document.numberOfPages) {
+            guard let page = document.page(at: n) else { continue }
+            let box = page.getBoxRect(.cropBox), k = CGFloat(width) / box.width, h = Int((box.height * k).rounded())
+            guard let c = CGContext(data: nil, width: width, height: h, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { continue }
+            c.setFillColor(gray: 1, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: width, height: h))
+            c.scaleBy(x: k, y: k); c.translateBy(x: -box.minX, y: -box.minY)
+            c.drawPDFPage(page)
+            guard let image = c.makeImage(), let out = CGImageDestinationCreateWithURL(folder.appendingPathComponent(String(format: "page_%03d.png", n)) as CFURL, "public.png" as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(out, image, nil)
+            CGImageDestinationFinalize(out)
+        }
+        if let box = document.page(at: first)?.getBoxRect(.cropBox) { print("page size in points", box.width, box.height) }
+    }
+
+    /// Everything that lights up on a page, as lines in page points: "piece <number> <element> <exact> <name>" followed by its outlines.
+    @MainActor public static func shapesOnPage(_ manual: URL, page number: Int) {
+        guard let index = ManualIndex.load(for: manual), let page = index.pages[number] else { return print("no index or page") }
+        for (n, d) in page.drawings.enumerated() {
+            print("drawing \(n) step \(d.step) rect \(d.rect.minX) \(d.rect.minY) \(d.rect.width) \(d.rect.height)")
+            for (k, p) in d.pieces.enumerated() {
+                let e = index.elements[p.candidates[0]], w = d.rect.width / CGFloat(d.width)
+                print("piece \(k) \(e.number) \(p.isCertain ? 1 : 0) \(e.name)")
+                for l in Contour.unpacked(p.outline) { print("line " + l.map { String(format: "%.2f %.2f", d.rect.minX + CGFloat($0.x) * w, d.rect.maxY - CGFloat($0.y) * w) }.joined(separator: " ")) }
+            }
+        }
+    }
+}
+
+extension Diagnostics {
+    /// Whether what the red outlines enclose is what was found to be new.
+    public static func enclosed(_ source: ManualSource) {
+        let s = structure(source), recognizer = Recognizer(s, library: library)
+        var rows: [(Float, String)] = [], inBoth = 0, onlyInside = 0, onlyNew = 0, drawingsWith = 0, open = 0
+        try? recognizer.indexer().run(drawings(s, source)) { r in
+            let a = r.analysis
+            guard a.map.hasOutline else { return }
+            drawingsWith += 1
+            // Every face, by what most of its pixels say.
+            var inside = [Int](repeating: 0, count: a.faces.faces.count)
+            for (i, f) in a.faces.labels.enumerated() where f > 0 && a.map.level[i] % 2 == 1 { inside[Int(f) - 1] += 1 }
+            var isNew = [Bool](repeating: false, count: a.faces.faces.count)
+            for f in r.isNew.indices { isNew[f] = r.isNew[f] }
+            var both = 0, first = 0, second = 0
+            for (f, face) in a.faces.faces.enumerated() where face.area >= 12 {
+                let isInside = inside[f] * 10 > face.area * 8
+                if isInside && isNew[f] { both += face.area } else if isInside { first += face.area } else if isNew[f] { second += face.area }
+            }
+            if both + first == 0 { open += 1 }
+            inBoth += both; onlyInside += first; onlyNew += second
+            rows.append((Float(first + second), "p\(a.drawing.page) step \(a.drawing.step).\(a.drawing.part) enclosed and new \(both), only enclosed \(first), only new \(second)\(r.hasBase ? "" : " no base")"))
+        }
+        print("\(drawingsWith) drawings with red outlines, \(open) of them enclose nothing; pixels enclosed and new \(inBoth), only enclosed \(onlyInside), only new \(onlyNew)")
+        for r in rows.sorted(by: { $0.0 > $1.0 }).prefix(45) { print("  ", r.1) }
+    }
+}
+
+extension Diagnostics {
+    /// How large every drawing is, by its studs and by what was handed on from the drawings before.
+    public static func sizes(_ source: ManualSource) {
+        let s = structure(source), recognizer = Recognizer(s, library: library)
+        var ratios: [Float] = [], known = 0, all = 0
+        try? recognizer.indexer().run(drawings(s, source)) { r in
+            let d = r.analysis.drawing
+            all += 1
+            guard let z = r.analysis.zoom else { return }
+            known += 1; ratios.append(r.earlier.zoom / z)
+            print("p\(d.page) step \(d.step).\(d.part) \(d.bitmap.width)×\(d.bitmap.height) near \(String(format: "%.2f", r.analysis.plate.camera.nearness * 1000)) studs \(String(format: "%.3f", z)) handed on \(String(format: "%.3f", r.earlier.zoom))")
+        }
+        ratios.sort()
+        print("known for \(known) of \(all); handed on against measured:", [0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98].map { String(format: "%.3f", ratios[Int(Double(ratios.count) * $0)]) }.joined(separator: " "))
+    }
+}
+
+extension Diagnostics {
+    /// How often laying a shape over a known piece finds the place where the piece is known to lie.
+    public static func late(_ source: ManualSource) {
+        let s = structure(source), recognizer = Recognizer(s, library: library), sights = recognizer.solver.store.sights
+        var tried = 0, none = 0, overlaps: [Float] = [], bad: [String: Int] = [:]
+        try? recognizer.indexer().run(drawings(s, source)) { r in
+            let a = r.analysis
+            // The owner of every face, from what was painted.
+            var votes = [[Int: Int]](repeating: [:], count: a.faces.faces.count)
+            for (i, f) in a.faces.labels.enumerated() where f > 0 { votes[Int(f) - 1][Int(r.indexed.pieceOfPixel[i]), default: 0] += 1 }
+            let owner = votes.map { v in v.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? -1 }
+            let fitter = LateFitter(analysis: a, sights: sights, owner: owner, zoom: r.earlier.zoom), pieces = r.indexed.pieces
+            for (p, piece) in pieces.enumerated() where piece.isNew && r.indexed.isExact[p] {
+                guard let pose = piece.pose, pose.fit.share > 0.6, let mesh = sights.meshes[pose.entry] else { continue }
+                tried += 1
+                guard let other = fitter.pose(of: p, entry: pose.entry) else { none += 1; continue }
+                let all = sights.sights(of: pose.entry, mirrored: a.groups.camera.mirrored)
+                let one = PiecePainter.Body(mesh, all[pose.fit.sight], pose.fit, camera: a.plate.camera), two = PiecePainter.Body(mesh, all[other.fit.sight], other.fit, camera: a.plate.camera)
+                var both: Float = 0, sum: Float = 0
+                for j in 0..<one.height { for i in 0..<one.width { let s = one.share[j * one.width + i], t = two[i + one.x, j + one.y]; both += min(s, t); sum += s } }
+                sum += two.share.reduce(0, +) - both
+                overlaps.append(both / max(1, sum))
+                if both / max(1, sum) < 0.8 { bad["#\(pose.entry) \(recognizer.models[pose.entry].name)", default: 0] += 1 }
+            }
+        }
+        overlaps.sort()
+        print("tried \(tried), nothing found \(none), same place \(overlaps.count { $0 > 0.9 }), about the same \(overlaps.count { $0 > 0.8 && $0 <= 0.9 }), elsewhere \(overlaps.count { $0 <= 0.8 })")
+        for (name, n) in bad.sorted(by: { ($0.value, $0.key) > ($1.value, $1.key) }).prefix(12) { print("  \(n)× \(name)") }
     }
 }

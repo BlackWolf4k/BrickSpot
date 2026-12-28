@@ -22,13 +22,13 @@ struct Recognizer: Sendable {
         let numbers = structure.inventory.map { $0.elementID ?? "" }
         let models = Parallel.map(pictures.count) { i in
             var m = PartModel(picture: pictures[i], resolution: Self.pictureResolution)
-            if let library, let e = library.element(numbers[i]) { m.mesh = library.mesh(e.file); m.name = library.name(of: e.file) }
+            if let library, let e = library.element(numbers[i]) { m.mesh = library.mesh(e.file); m.name = library.name(of: e.file); m.isClear = library.palette[e.color]?.isClear ?? false }
             return m
         }
         self.pictures = pictures
         self.models = models
         chooser = PartChooser(models: models, needs: structure.needs)
-        let store = StencilStore(parts: models.indices.map { .init(picture: pictures[$0], solid: models[$0].solid, mesh: models[$0].mesh) }, resolution: Self.pictureResolution, scale: View.drawingScale)
+        let store = StencilStore(parts: models.indices.map { .init(picture: pictures[$0], solid: models[$0].solid, mesh: models[$0].mesh, isClear: models[$0].isClear) }, resolution: Self.pictureResolution, scale: View.drawingScale)
         let k = View.drawingScale / Self.pictureResolution
         solver = SceneSolver(store: store, isKnown: models.map(\.hasKnownBody), pictureArea: pictures.map { Float($0.mask.lazy.filter { $0 }.count) * k * k })
     }

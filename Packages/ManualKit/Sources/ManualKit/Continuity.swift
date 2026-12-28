@@ -10,8 +10,10 @@ struct EarlierDrawing: Sendable {
     /// The model as a whole at the end of a step, rather than a sub-build on the side.
     let isMain: Bool
     let step: Int
-    /// How much larger than usual the model is drawn.
-    var zoom: Float = 1
+    /// Seen from the other side.
+    let mirrored: Bool
+    /// How much larger than usual the model is drawn; without studs to go by it is the usual size, which nearly all drawings have.
+    let zoom: Float
     /// Piece per pixel, as an index into `pieces`; -1 is paper and whatever was built before its step.
     var pieceOfPixel: [Int16] = []
     var pieces: [PieceRecord] = []
@@ -21,6 +23,8 @@ struct EarlierDrawing: Sendable {
         overlay = a.map.overlay
         isMain = a.drawing.part == 99 && !a.drawing.isCallout
         step = a.drawing.step
+        mirrored = a.groups.camera.mirrored
+        zoom = a.zoom ?? 1
         let found = Islands(faces: a.faces, map: a.map, graph: a.graph)
         islands = found.areas.count < 2 ? [] : found.areas.indices.prefix(8).map { AlignmentPlate(a.drawing.bitmap, faces: a.faces, map: a.map, background: a.drawing.background, island: (found, $0)) }
     }
@@ -98,12 +102,13 @@ enum Continuity {
 
     /// Picks the drawing this one continues, together with the parts of it that have moved, and marks the faces that were added since.
     static func newFaces(_ a: DrawingAnalysis, _ later: AlignmentPlate, links: [Link], _ store: Store) -> (base: [Link], isNew: [Bool]) {
+        let enclosed = a.map.enclosed(a.faces)
         for l in links.prefix(3) where l.explained > 0.06 {
             guard let p = store[l.from] else { continue }
             let all = followed(a, later, l, p)
             let earlier = all.map { (p.plate($0.island), p.overlay, $0.alignment) }
             let seen = NewFaces.compare(faces: a.faces, map: a.map, earlier: earlier), drawn = NewFaces.lines(faces: a.faces, graph: a.graph, map: a.map, earlier: earlier)
-            let isNew = NewFaces.solve(faces: a.faces, graph: a.graph, evidence: seen.map(\.evidence), lines: drawn, hasOutline: a.map.hasOutline)
+            let isNew = NewFaces.solve(faces: a.faces, graph: a.graph, evidence: seen.map(\.evidence), lines: drawn, hasOutline: a.map.hasOutline, enclosed: enclosed)
             // In a true match, whatever is not new looks exactly as before, and its lines are where they were.
             var same: Float = 0, total: Float = 0
             for (i, s) in seen.enumerated() where !isNew[i] { same += s.same; total += s.same + s.other }
@@ -114,7 +119,7 @@ enum Continuity {
         let n = a.faces.faces.count
         guard a.map.hasOutline else { return ([], [Bool](repeating: true, count: n)) }
         // Without anything to compare with, only the red outline tells, and whatever it says nothing about is old.
-        return ([], NewFaces.solve(faces: a.faces, graph: a.graph, evidence: a.faces.faces.map { -0.5 * Float($0.area).squareRoot() }, hasOutline: true))
+        return ([], NewFaces.solve(faces: a.faces, graph: a.graph, evidence: a.faces.faces.map { -0.5 * Float($0.area).squareRoot() }, hasOutline: true, enclosed: enclosed))
     }
 
     /// Finds finished sub-builds among the new pieces, one list of links per copy; the same one can be there more than once.
@@ -188,6 +193,22 @@ enum Continuity {
         return (0..<n).map { g in
             guard total[g] > 0, let best = (0..<m).max(by: { tally[g * m + $0] < tally[g * m + $1] }), tally[g * m + best] > 0 else { return nil }
             return (best, Float(tally[g * m + best]) / Float(total[g]))
+        }
+    }
+
+    /// For every face, the piece it belonged to in an earlier drawing, or -1 if it was there but belonged to none; nothing if it looks different now.
+    static func faceVotes(_ a: DrawingAnalysis, _ p: EarlierDrawing, _ links: [Link]) -> [Int?] {
+        let n = a.faces.faces.count, m = p.pieces.count + 1
+        var tally = [Int32](repeating: 0, count: n * m), total = [Int32](repeating: 0, count: n)
+        eachPixel(a, p, links) { i, j in
+            let f = Int(a.faces.labels[i])
+            guard f > 0 else { return }
+            total[f - 1] += 1
+            if let j { tally[(f - 1) * m + Int(p.pieceOfPixel[j]) + 1] += 1 }
+        }
+        return (0..<n).map { f in
+            guard total[f] > 1, let best = (0..<m).max(by: { tally[f * m + $0] < tally[f * m + $1] }), tally[f * m + best] * 2 > total[f] else { return nil }
+            return best - 1
         }
     }
 

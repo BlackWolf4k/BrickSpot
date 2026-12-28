@@ -26,6 +26,8 @@ struct Stencil: Sendable {
     let isExact: Bool
     /// Taken from the part's picture instead of its body.
     let isPicture: Bool
+    /// Where its corner lies in the picture it was made from.
+    let corner: SIMD2<Int>
 
     /// How much less likely this view is than the part standing upright. Undersides are hollow in reality, which only exact shapes show.
     var rarity: Float { (isUpright ? 0 : 0.35) + (showsUnderside ? isExact ? 0.5 : 3 : 0) + (isPicture ? 0.2 : 0) }
@@ -33,15 +35,16 @@ struct Stencil: Sendable {
     /// One pixel in this many squared is compared.
     static let grain = 2
 
-    init(_ view: PartView, lumas: [UInt8]? = nil, isUpright: Bool, showsUnderside: Bool = false, isPicture: Bool = false, isExact: Bool = false) {
+    init(_ view: PartView, lumas: [UInt8]? = nil, isUpright: Bool, showsUnderside: Bool = false, isPicture: Bool = false, isExact: Bool = false, tolerance fixed: Int? = nil) {
         self.showsUnderside = showsUnderside
         self.isExact = isExact
         // Trim to the part, leaving room for the tolerance.
         var left = view.width, right = -1, top = view.height, bottom = -1
         for y in 0..<view.height { for x in 0..<view.width where view.kinds[y * view.width + x] != 0 { left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y) } }
-        guard right >= left else { width = 0; height = 0; samples = []; reach = []; room = []; lines = []; boxes = []; area = 0; self.isUpright = isUpright; self.isPicture = isPicture; return }
+        guard right >= left else { width = 0; height = 0; samples = []; reach = []; room = []; lines = []; boxes = []; area = 0; corner = SIMD2(0, 0); self.isUpright = isUpright; self.isPicture = isPicture; return }
         // Large parts show the drawing's slight perspective, so they get a little more room.
-        let extent = max(right - left, bottom - top), tolerance = 2 + (extent + 50) / 250, m = tolerance + 1
+        let extent = max(right - left, bottom - top), tolerance = fixed ?? 2 + (extent + 50) / 250, m = tolerance + 1
+        corner = SIMD2(left - m, top - m)
         let w = right - left + 1 + 2 * m, h = bottom - top + 1 + 2 * m
         var kinds = [UInt8](repeating: 0, count: w * h), light = [UInt8](repeating: 0, count: w * h)
         for y in top...bottom { for x in left...right {
@@ -87,13 +90,17 @@ struct Stencil: Sendable {
 
 /// Every way a part can look in a building drawing, made when first needed.
 final class StencilStore: @unchecked Sendable {
-    struct Part: Sendable { var picture: PartPicture, solid: PartSolid?, mesh: Mesh? = nil }
+    struct Part: Sendable { var picture: PartPicture, solid: PartSolid?, mesh: Mesh? = nil, isClear = false }
 
+    /// The exact shapes, for parts that have one.
+    let sights: SightStore
+    /// Parts one can see through.
+    let isClear: [Bool]
     private let parts: [Part], scale: Float, resolution: Float
     private let lock = NSLock()
     private var made: [Int: [Stencil]] = [:]
 
-    init(parts: [Part], resolution: Float, scale: Float) { self.parts = parts; self.resolution = resolution; self.scale = scale }
+    init(parts: [Part], resolution: Float, scale: Float) { self.parts = parts; self.resolution = resolution; self.scale = scale; sights = SightStore(parts.map(\.mesh), pictures: parts.map(\.picture), resolution: resolution); isClear = parts.map(\.isClear) }
 
     /// `zoom` is how much larger than usual the drawing is; it is rounded to whole steps of 2 %.
     func stencils(of entry: Int, mirrored: Bool, zoom: Float) -> [Stencil] {

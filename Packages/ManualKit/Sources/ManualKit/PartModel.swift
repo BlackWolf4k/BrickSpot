@@ -18,6 +18,8 @@ struct PartModel: Sendable {
 
     /// The exact shape and the name from the part library.
     var mesh: Mesh?, name: String?
+    /// One can see through the plastic, so whatever lies behind it shows in the drawings.
+    var isClear = false
 
     /// The shape is known well enough to be trusted from other sides too.
     var hasKnownBody: Bool { mesh != nil || (solid?.misfit ?? 1) < 0.05 }

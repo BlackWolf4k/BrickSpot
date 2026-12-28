@@ -8,10 +8,11 @@ import Testing
     private static func sample(version: Int = ManualIndex.currentVersion, source: String = "test") -> ManualIndex {
         func element(_ id: Int, _ color: RGB, steps: [Int]) -> ManualIndex.Element { .init(id: id, number: "\(4_000_000 + id)", quantity: 2, name: "Part \(id)", color: color, picture: Data(), steps: steps) }
         let grey = RGB(116, 118, 118), red = RGB(200, 3, 5)
+        func box(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float) -> Data { Contour.packed([[SIMD2(x0, y0), SIMD2(x1, y0), SIMD2(x1, y1), SIMD2(x0, y1)]]) }
         var map = [Int16](repeating: -1, count: 800)
         for y in 5..<15 { for x in 5..<18 { map[y * 40 + x] = 0 }; for x in 22..<35 { map[y * 40 + x] = 1 } }
         let drawing = ManualIndex.Drawing(step: 3, rect: CGRect(x: 100, y: 200, width: 20, height: 10), width: 40, height: 20, map: PieceMap.packed(map),
-                                          pieces: [.init(candidates: [0], isCertain: true, identity: 7), .init(candidates: [1, 0], isCertain: false, identity: 8)])
+                                          pieces: [.init(candidates: [0], isCertain: true, identity: 7, outline: box(5, 5, 18, 15)), .init(candidates: [1, 0], isCertain: false, identity: 8, outline: box(22, 5, 35, 15))])
         let spot = ManualIndex.Spot(rect: CGRect(x: 10, y: 10, width: 30, height: 20), element: 2, quantity: 2, step: 3)
         return ManualIndex(version: version, source: source, elements: [element(0, grey, steps: [1, 3]), element(1, grey, steps: [3]), element(2, red, steps: [3]), element(3, grey, steps: [3]), element(4, grey, steps: [2, 9])],
                            pages: [5: .init(spots: [spot], drawings: [drawing])], stepCount: 9)
@@ -37,8 +38,8 @@ import Testing
 
     @Test func outlineLiesOnThePiece() throws {
         let pointer = PiecePointer(index: Self.sample()), box = pointer.outline(of: try #require(pointer.hit(at: CGPoint(x: 105, y: 205), page: 5))).boundingBoxOfPath
-        // Pixels 5..<18 and 5..<15 at half a point each; smoothing may round the corners a little.
-        #expect(abs(box.minX - 102.5) < 0.6 && abs(box.maxX - 109) < 0.6 && abs(box.minY - 202.5) < 0.6 && abs(box.maxY - 207.5) < 0.6)
+        // Pixels 5..<18 and 5..<15 at half a point each.
+        #expect(abs(box.minX - 102.5) < 0.1 && abs(box.maxX - 109) < 0.1 && abs(box.minY - 202.5) < 0.1 && abs(box.maxY - 207.5) < 0.1)
     }
 
     /// Element 4 has the right colour too, but step 3 does not ask for it.

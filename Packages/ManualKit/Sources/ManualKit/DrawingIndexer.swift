@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// What is known about one piece that the step of a drawing adds.
 struct PieceRecord: Sendable {
@@ -12,6 +13,8 @@ struct PieceRecord: Sendable {
     /// Added in the step of this drawing rather than carried over.
     var isNew: Bool
     var basis: Basis
+    /// Where exactly the part lies in this drawing.
+    var pose: SceneSolver.Pose?
 }
 
 /// What it rests on that a piece is taken for a part.
@@ -39,12 +42,20 @@ struct IndexedDrawing: Sendable {
     let pieceOfPixel: [Int16]
     /// The pieces that come from the parts box of this step.
     let pieces: [PieceRecord]
+    /// What can be seen of each piece, as closed lines in pixels.
+    let outlines: [[[SIMD2<Float>]]]
+    /// Whether the outline is that of the part's true shape.
+    let isExact: [Bool]
 }
 
 /// A drawing taken apart into faces and pieces.
 struct DrawingAnalysis: @unchecked Sendable {
     let drawing: Drawing
     let faces: FaceMap, map: InkMap, graph: FaceGraph, groups: PieceGroups
+    /// The lines, ready for laying parts over them.
+    let plate: FitPlate
+    /// How much larger than usual the model is drawn, if its studs tell.
+    let zoom: Float?
 
     init(_ d: Drawing, scale: Float) {
         drawing = d
@@ -52,12 +63,27 @@ struct DrawingAnalysis: @unchecked Sendable {
         map = InkMap(d.bitmap, faces: faces)
         graph = FaceGraph(faces: faces, map: map)
         groups = PieceGrouper.group(faces: faces, map: map, graph: graph, scale: scale)
+        let lines = LineMap(d.bitmap, overlay: map.overlay)
+        plate = FitPlate(lines, camera: DrawingCamera(drawing: groups.camera.mirrored, lines: lines))
+        zoom = plate.camera.zoom(studs: Self.studs(faces, groups))
+    }
+}
+
+extension DrawingAnalysis {
+    /// The middles of the tops of upright studs.
+    private static func studs(_ faces: FaceMap, _ groups: PieceGroups) -> [SIMD2<Float>] {
+        let some = faces.faces.indices.filter { groups.isStud[$0] == .top && faces.faces[$0].area > 40 }
+        guard some.count > 2 else { return [] }
+        var number = [Int](repeating: -1, count: faces.faces.count), sum = [SIMD3<Float>](repeating: .zero, count: some.count)
+        for (k, f) in some.enumerated() { number[f] = k }
+        for (i, f) in faces.labels.enumerated() where f > 0 { let k = number[Int(f) - 1]; if k >= 0 { sum[k] += SIMD3(Float(i % faces.width) + 0.5, Float(i / faces.width) + 0.5, 1) } }
+        return sum.map { SIMD2($0.x, $0.y) / $0.z }
     }
 }
 
 /// Everything there is to say about a drawing once it is done.
 struct DrawingReport {
-    let number: Int, indexed: IndexedDrawing, analysis: DrawingAnalysis, facts: [PieceFacts], earlier: EarlierDrawing, hasBase: Bool
+    let number: Int, indexed: IndexedDrawing, analysis: DrawingAnalysis, facts: [PieceFacts], earlier: EarlierDrawing, hasBase: Bool, isNew: [Bool]
 }
 
 /// Finds the pieces that every step adds, and works out which part of its parts box each of them is.
@@ -87,7 +113,7 @@ final class DrawingIndexer {
         /// Finished sub-builds that are attached in this drawing: for every copy, where its parts are.
         var attached: [[Link]] = []
         /// Piece of every face, and what is known about every piece.
-        var pieceOfFace: [Int], facts: [PieceFacts], choices: [PartChooser.Choice?]
+        var pieceOfFace: [Int], facts: [PieceFacts], choices: [PartChooser.Choice?], poses: [SceneSolver.Pose?]
     }
 
     /// Lets diagnostics look at what the solver is asked; called from several threads.
@@ -97,8 +123,6 @@ final class DrawingIndexer {
     /// Drawings that no later drawing continues: the finished state of the model and of every sub-build.
     private var open = Set<Int>()
     private var nextOrigin = 0
-    /// Size of the model in the last large drawing.
-    private var lastZoom: Float = 1
 
     /// `drawings` must be in building order. Results are handed over one by one, in order. Stops when the surrounding task is cancelled.
     func run(_ drawings: [Drawing], result: (DrawingReport) -> Void) throws {
@@ -149,13 +173,6 @@ final class DrawingIndexer {
                 let (base, isNew) = Continuity.newFaces(a, now.plate, links: links, ready)
                 return Course(base: base, others: Array(links.filter { $0.from != base.first?.from }.prefix(4)), isNew: isNew)
             }
-            for (k, c) in courses.enumerated() {
-                let i = range.lowerBound + k, isLarge = analyses[k].1.plate.coverage > AlignmentPlate.large
-                let zoom = c.base.first.map { kept[$0.from]!.zoom * $0.alignment.zoom } ?? (isLarge ? lastZoom : 1)
-                kept[i]!.zoom = min(1.3, max(0.7, zoom))
-                if isLarge { lastZoom = kept[i]!.zoom }
-            }
-
             let known = kept, chooser = chooser, solver = solver, scale = scale
             let steps = Dictionary(grouping: analyses.indices) { analyses[$0].0.drawing.step }.values.map { $0.sorted() }.sorted { $0[0] < $1[0] }
             let drafts: [[Draft]] = Parallel.map(steps.count) { s in
@@ -171,11 +188,11 @@ final class DrawingIndexer {
             for (d, k) in zip(drafts.joined(), steps.joined()).sorted(by: { $0.1 < $1.1 }) {
                 let i = range.lowerBound + k, a = analyses[k].0
                 if let base = courses[k].base.first { open.remove(base.from) }
-                let (pieces, pieceOfPixel) = resolve(a, courses[k], d, zoom: kept[i]!.zoom)
+                let (pieces, painted) = resolve(a, courses[k], d, zoom: kept[i]!.zoom), pieceOfPixel = painted.pieceOfPixel
                 kept[i]!.pieces = pieces
                 kept[i]!.pieceOfPixel = pieceOfPixel
                 let info = DrawingInfo(page: a.drawing.page, step: a.drawing.step, part: a.drawing.part, rect: a.drawing.rect, width: a.drawing.bitmap.width, height: a.drawing.bitmap.height, isCallout: a.drawing.isCallout)
-                result(DrawingReport(number: i, indexed: IndexedDrawing(drawing: info, pieceOfPixel: pieceOfPixel, pieces: pieces), analysis: a, facts: d.facts, earlier: kept[i]!, hasBase: !courses[k].base.isEmpty))
+                result(DrawingReport(number: i, indexed: IndexedDrawing(drawing: info, pieceOfPixel: pieceOfPixel, pieces: pieces, outlines: painted.outlines, isExact: painted.isExact), analysis: a, facts: d.facts, earlier: kept[i]!, hasBase: !courses[k].base.isEmpty, isNew: courses[k].isNew))
             }
             start = range.upperBound
             // Forget what cannot be continued any more: small sub-builds are attached soon, big models can wait long.
@@ -189,7 +206,7 @@ final class DrawingIndexer {
     private static func draft(_ a: DrawingAnalysis, _ now: EarlierDrawing, _ c: Course, finished: [Int], _ store: Continuity.Store, _ chooser: PartChooser, _ solver: SceneSolver, parts wanted: [SceneSolver.Wanted], scale: Float) -> Draft {
         let groups = a.groups, facts = PieceFacts.collect(a.faces, groups.groupOfFace, count: groups.count, isNew: c.isNew)
         let attached = Continuity.attachments(a, now, isNew: c.isNew, base: c.base.first?.from, finished, store)
-        var d = Draft(attached: attached, pieceOfFace: groups.groupOfFace, facts: facts, choices: [PartChooser.Choice?](repeating: nil, count: groups.count))
+        var d = Draft(attached: attached, pieceOfFace: groups.groupOfFace, facts: facts, choices: [PartChooser.Choice?](repeating: nil, count: groups.count), poses: [SceneSolver.Pose?](repeating: nil, count: groups.count))
         guard !wanted.isEmpty, facts.contains(where: \.isNew) else { return d }
 
         // Pieces of a sub-build that is attached now were identified while it was made.
@@ -205,6 +222,7 @@ final class DrawingIndexer {
         for p in pieces {
             for f in p.faces { pieceOfFace[f] = next }
             d.choices.append(chooser.choice(p, entries: entries))
+            d.poses.append(p.pose)
             next += 1
         }
         // Stud sides and slivers follow the faces they touch.
@@ -223,7 +241,9 @@ final class DrawingIndexer {
     }
 
     /// Gives every piece its identity: its own if it is new, otherwise that of the same piece in an earlier drawing of the step.
-    private func resolve(_ a: DrawingAnalysis, _ c: Course, _ d: Draft, zoom: Float) -> (pieces: [PieceRecord], pieceOfPixel: [Int16]) {
+    private func resolve(_ a: DrawingAnalysis, _ c: Course, _ draft: Draft, zoom: Float) -> (pieces: [PieceRecord], painted: PiecePainter.Result) {
+        var d = draft
+        let isChanged = split(&d, a, c)
         typealias Votes = (from: Int, votes: [(piece: Int, share: Float)?])
         let step = a.drawing.step
         func votes(_ links: [Link]) -> Votes? {
@@ -250,10 +270,10 @@ final class DrawingIndexer {
         var found: [PieceRecord?] = d.facts.indices.map { g in
             let p = d.facts[g]
             guard p.area >= 10 else { return nil }
-            if let c = d.choices[g] { return new(c, step: step) }
-            if p.isNew, let (link, r) = best(fromParts, g, above: 0.45) { var r = copied(r, of: link); r.isNew = true; return r }
-            if !p.isNew, let (_, r) = best(fromBase, g, above: 0.35) { var r = r; r.isNew = false; return r }
-            if let (_, r) = best(fromOthers, g, above: 0.55) { var r = r; r.isNew = p.isNew; return r }
+            if let c = d.choices[g] { var r = new(c, step: step); r.pose = d.poses[g]; return r }
+            if p.isNew, let (link, r) = best(fromParts, g, above: 0.45) { var r = copied(r, of: link); r.isNew = true; r.pose = moved(r, a, d.attached.filter { kept[$0[0].from] != nil }[link]); return r }
+            if !p.isNew, let (_, r) = best(fromBase, g, above: 0.35) { var r = r; r.isNew = false; r.pose = moved(r, a, c.base); return r }
+            if let (list, r) = best(fromOthers, g, above: 0.55) { var r = r; r.isNew = p.isNew; r.pose = moved(r, a, c.others.filter { $0.from == fromOthers[list].from }); return r }
             return nil
         }
         // Everything else was there before, but it still has a say in where the small bits around it belong.
@@ -275,7 +295,59 @@ final class DrawingIndexer {
         }
         var number = [Int](repeating: -1, count: found.count), pieces: [PieceRecord] = []
         for g in found.indices where target[g] == g { if let r = found[g] { number[g] = pieces.count; pieces.append(r) } }
-        return (pieces, a.graph.nearest.map { $0 > 0 ? Int16(truncatingIfNeeded: number[target[d.pieceOfFace[Int($0) - 1]]]) : -1 })
+        let chooser = chooser, owner = d.pieceOfFace.map { number[target[$0]] }
+        // Now that it is known where every piece lies, its shape can be laid over those that were told by other means.
+        let late = LateFitter(analysis: a, sights: solver.store.sights, owner: owner, zoom: zoom), known = pieces
+        let poses = Parallel.map(pieces.count) { p in known[p].pose ?? late.pose(of: p, entry: known[p].candidates[0]) }
+        for p in pieces.indices { pieces[p].pose = poses[p] }
+        var painter = PiecePainter(analysis: a, sights: solver.store.sights, owner: owner, poses: poses,
+                                   fits: { f, p in !chooser.fitting(a.faces.faces[f].color, among: [pieces[p].candidates[0]]).isEmpty }, isYoung: { f, p in pieces[p].isNew ? c.isNew[f] : isChanged[f] })
+        return (pieces, painter.run())
+    }
+
+    /// A colour area that joins several pieces of an earlier drawing, or one of them and something older, falls apart into them again.
+    /// Also tells which faces look different from before.
+    private func split(_ d: inout Draft, _ a: DrawingAnalysis, _ c: Course) -> [Bool] {
+        let faces = a.faces.faces, n = faces.count
+        guard let l = c.base.first, let earlier = kept[l.from], !earlier.pieces.isEmpty else { return [Bool](repeating: true, count: n) }
+        let votes = Continuity.faceVotes(a, earlier, c.base)
+        var members: [Int: [Int]] = [:]
+        for (f, g) in d.pieceOfFace.enumerated() where d.choices[g] == nil { members[g, default: []].append(f) }
+        var next = d.facts.count
+        for (g, list) in members.sorted(by: { $0.key < $1.key }) where list.count > 1 {
+            var areas: [Int: Int] = [:]
+            for f in list where faces[f].area >= 12 && faces[f].color.luma >= InkMap.inkLuma { if let v = votes[f] { areas[v, default: 0] += faces[f].area } }
+            let parts = areas.filter { $0.value >= 20 }.sorted { ($0.value, $0.key) > ($1.value, $1.key) }
+            guard parts.count > 1 else { continue }
+            // Faces that say nothing stay with the largest.
+            for part in parts.dropFirst() {
+                for f in list where votes[f] == part.key { d.pieceOfFace[f] = next }
+                d.choices.append(nil); d.poses.append(nil)
+                next += 1
+            }
+        }
+        if next > d.facts.count {
+            let isNew = d.facts.map(\.isNew)
+            d.facts = PieceFacts.collect(a.faces, d.pieceOfFace, count: next, isNew: c.isNew)
+            for g in isNew.indices where d.choices[g] != nil { d.facts[g].isNew = isNew[g] }
+        }
+        return votes.map { $0 == nil }
+    }
+
+    /// Where a piece of an earlier drawing lies now.
+    private func moved(_ r: PieceRecord, _ a: DrawingAnalysis, _ links: [Link]) -> SceneSolver.Pose? {
+        guard let pose = r.pose else { return nil }
+        let mirrored = a.groups.camera.mirrored
+        var best: (fit: FitPlate.Fit, value: Float)?
+        for l in links where kept[l.from]?.mirrored == mirrored {
+            let sight = solver.store.sights.sights(of: pose.entry, mirrored: mirrored)[pose.fit.sight], old = pose.fit.at
+            let t = l.alignment.target(Int(old.x), Int(old.y)), at = SIMD2(Float(t.x), Float(t.y)) + (old - old.rounded(.down)), zoom = pose.fit.zoom * l.alignment.zoom
+            var f = a.plate.refined(.init(sight: pose.fit.sight, at: at, zoom: zoom, score: 0), sight, usual: zoom, slack: 0.012)
+            // With little of it in view, where the drawing as a whole has moved to is more reliable.
+            if f.share < 0.3 || simd_distance(f.at, at) > 4 { let share = f.share; f = .init(sight: pose.fit.sight, at: at, zoom: zoom); f.share = min(share, 0.3) }
+            if f.share > best?.value ?? -1 { best = (f, f.share) }
+        }
+        return best.map { SceneSolver.Pose(entry: pose.entry, fit: $0.fit, stencil: pose.stencil) }
     }
 
     /// No step shows more pieces than its parts box holds. What is too many is a bit of one of the others, another part that is still

@@ -92,8 +92,8 @@ private extension FaceGraph.Edge {
 /// Decides which faces belong to the pieces added in this step.
 enum NewFaces {
     /// `evidence[i]` is positive when face i (0-based) looks added and negative when it was already there; the size is the confidence in pixels.
-    /// `lines` tells for every edge of the graph whether its line was there before.
-    static func solve(faces: FaceMap, graph: FaceGraph, evidence: [Float], lines: [LineCheck] = [], hasOutline: Bool) -> [Bool] {
+    /// `lines` tells for every edge of the graph whether its line was there before, `enclosed` how much of every face lies inside a closed red outline.
+    static func solve(faces: FaceMap, graph: FaceGraph, evidence: [Float], lines: [LineCheck] = [], hasOutline: Bool, enclosed: [Float] = []) -> [Bool] {
         let n = faces.faces.count + 1
         let redWeight: Float = 3
         struct Rule { var a: Int, b: Int, differ: Bool, weight: Float }
@@ -107,6 +107,8 @@ enum NewFaces {
         }
         // With an outline, looking different is only a hint: the model may have grown in drawings that show it from another side.
         for (i, v) in evidence.enumerated() where v != 0 { rules.append(Rule(a: 0, b: i + 1, differ: v > 0, weight: v > 0 && hasOutline ? 0.25 * v : abs(v))) }
+        // What a closed line goes around is new beyond doubt. The opposite is not certain, because lines can be hidden in places.
+        for (i, v) in enclosed.enumerated() where v > 0.8 && faces.faces[i].area >= 6 { rules.append(Rule(a: 0, b: i + 1, differ: true, weight: 1000 + Float(faces.faces[i].area))) }
         rules.sort { $0.weight > $1.weight }
 
         // Strongest rules first, keeping only those that do not contradict earlier ones.

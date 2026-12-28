@@ -71,14 +71,12 @@ public final class PiecePointer {
             let r = page.spots[i].rect
             return place(silhouette(of: page.spots[i].element), in: r)
         case .piece(let n, let piece):
-            let d = page.drawings[n], map = map(hit.page, n)
-            var x0 = d.width, y0 = d.height, x1 = -1, y1 = -1
-            for y in 0..<d.height { for x in 0..<d.width where map.values[y * d.width + x] == piece { x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) } }
-            guard x1 >= x0 else { return CGMutablePath() }
-            let shape = MaskOutline.path(width: x1 - x0 + 1, height: y1 - y0 + 1) { map.values[($1 + y0) * d.width + $0 + x0] == piece }
-            let k = d.rect.width / CGFloat(d.width)
-            var t = CGAffineTransform(a: k, b: 0, c: 0, d: -k, tx: d.rect.minX + CGFloat(x0) * k, ty: d.rect.maxY - CGFloat(y0) * k)
-            return shape.copy(using: &t) ?? shape
+            let d = page.drawings[n], k = d.rect.width / CGFloat(d.width), path = CGMutablePath()
+            for line in Contour.unpacked(d.pieces[piece].outline) {
+                path.addLines(between: line.map { CGPoint(x: d.rect.minX + CGFloat($0.x) * k, y: d.rect.maxY - CGFloat($0.y) * k) })
+                path.closeSubpath()
+            }
+            return path
         }
     }
 

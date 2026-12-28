@@ -30,6 +30,24 @@ extension PartView {
         lines = Self.lines(mesh, raster, width, height) { p in let q = projection(p); return SIMD3(q.x - low.x, q.y - low.y, simd_dot(p, d)) }
     }
 
+    /// The exact part where it lies in a drawing, pixel for pixel; `corner` is the pixel of the drawing at the picture's top left.
+    static func laid(_ mesh: Mesh, _ sight: PartSight, _ f: FitPlate.Fit, camera: DrawingCamera) -> (view: PartView, corner: SIMD2<Int>) {
+        let m = sight.turn.matrix, d = camera.toViewer
+        var low = SIMD2<Float>(repeating: .infinity), high = -low
+        var points = mesh.corners.map { p -> SIMD3<Float> in
+            let u = m * (p - sight.middle), q = camera.place(u, from: f.at, zoom: f.zoom)
+            low = simd_min(low, q); high = simd_max(high, q)
+            return SIMD3(q.x, q.y, simd_dot(u, d))
+        }
+        let corner = SIMD2(Int(low.x.rounded(.down)) - 1, Int(low.y.rounded(.down)) - 1), shift = SIMD3(Float(corner.x), Float(corner.y), 0)
+        var view = PartView(width: Int(high.x.rounded(.up)) - corner.x + 2, height: Int(high.y.rounded(.up)) - corner.y + 2, kinds: [])
+        for i in points.indices { points[i] -= shift }
+        var raster = Raster(width: view.width, height: view.height)
+        raster.draw(points)
+        view.kinds = raster.triangle.map { $0 < 0 ? Kind.nothing : sight.kinds[Int($0)] }
+        return (view, corner)
+    }
+
     /// The part's sharp edges as far as they can be seen, and the outlines of whatever stands in front of something else.
     private static func lines(_ mesh: Mesh, _ raster: Raster, _ w: Int, _ h: Int, place: (SIMD3<Float>) -> SIMD3<Float>) -> [Bool] {
         var out = [Bool](repeating: false, count: w * h)
