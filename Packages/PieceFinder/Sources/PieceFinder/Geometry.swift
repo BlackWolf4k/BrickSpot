@@ -41,6 +41,11 @@ public struct Calibration: Sendable {
     public let camera: TableCamera
     public let pairCount: Int
     let pairs: [Pair]
+    /// How many more there are than would lie like that by chance, compared with how much chance varies. Usually it is 5 to 15, but on a pile of
+    /// black bricks, whose studs can hardly be seen, chance alone may bring more.
+    let clarity: Float
+    var isClear: Bool { clarity > 4 }
+    var isLikely: Bool { clarity > 1.7 }
 
     static let studRadius: Float = 2.4, spacing: Float = 8
 
@@ -53,12 +58,13 @@ public struct Calibration: Sendable {
         let scales = (0..<44).map { 2.2 * pow(1.032, Float($0)) }
         let rings = Parallel.map(scales.count) { Self.circles(edges, radius: Self.studRadius * scales[$0]) }
         // At the right scale far more circles have a neighbour at the right distance than at distances where there is none in a grid of studs.
-        let strength = scales.indices.map { k -> Float in
-            func count(_ from: Float, _ to: Float) -> Float { Self.weight(rings[k], from: from * scales[k], to: to * scales[k]) / (to * to - from * from) }
-            let right = count(7.6, 8.4), chance = max(count(5.6, 7), count(9, 10.4))
-            return (right - chance) * 12.8
+        let counts = scales.indices.map { k -> (more: Float, chance: Float) in
+            func count(_ from: Float, _ to: Float) -> Float { Self.weight(rings[k], from: from * scales[k], to: to * scales[k]) * 12.8 / (to * to - from * from) }
+            let chance = max(count(5.6, 7), count(9, 10.4))
+            return (count(7.6, 8.4) - chance, chance)
         }
-        guard let best = strength.indices.max(by: { strength[$0] < strength[$1] }), strength[best] > 6 else { return nil }
+        guard let best = counts.indices.max(by: { counts[$0].more < counts[$1].more }), counts[best].more > 6 else { return nil }
+        clarity = counts[best].more / (counts[best].chance + 1).squareRoot()
         // The same pair shows up at neighbouring scales, too.
         let near = Array(max(0, best - 3)...min(scales.count - 1, best + 3))
         var all = Parallel.map(near.count) { Self.pairs(rings[near[$0]], scale: scales[near[$0]]) }.flatMap { $0 }

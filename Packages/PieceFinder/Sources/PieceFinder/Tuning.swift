@@ -114,18 +114,19 @@ extension SearchScene {
 }
 
 extension Finder {
-    /// Common, large and flat parts are the best to measure by.
-    private var rulers: [Int] {
-        parts.indices.filter { k in
+    /// Common, large and flat parts are the best to measure by, above all those that are `expected` on the table.
+    private func rulers(_ expected: Set<Int>?) -> [Int] {
+        func rank(_ k: Int) -> Int { parts[k].quantity + (expected?.contains(parts[k].id) == true ? 1000 : 0) }
+        return parts.indices.filter { k in
             guard let p = parts[k].shape?.poses.min(by: { $0.height < $1.height }) else { return false }
             return p.height < 2.5 && p.size.y > 7 && p.size.x > 22 && p.size.x < 52
-        }.sorted { parts[$0].quantity > parts[$1].quantity }
+        }.sorted { rank($0) > rank($1) }
     }
 
     /// Pieces that are surely there, even when the camera is not quite where it was assumed to be.
-    func anchors(in look: Look, share: Float, outline: Float = 0.7, most: Int) -> [Anchor] {
+    func anchors(in look: Look, share: Float, outline: Float = 0.7, most: Int, expected: Set<Int>? = nil) -> [Anchor] {
         var found: [(shape: Shape, fit: Fit)] = []
-        for k in rulers.prefix(16) {
+        for k in rulers(expected).prefix(16) {
             let shape = parts[k].shape!
             for f in look.scene.search(shape, evidence: evidence(parts[k].color, in: look)).apart(0.35) where f.marks.share > share && f.marks.outline > outline && !found.contains(where: { $0.fit.view.overlap(f.view) > 0.2 }) { found.append((shape, f)) }
             if found.count >= most { break }
@@ -134,19 +135,32 @@ extension Finder {
     }
 
     /// Finds out how the camera stands above the table. The studs in the picture, or what is `known` from before, give a rough idea; pieces that
-    /// lie flat, with all their edges in view, a precise one. Takes two or three seconds. Nothing when there are no studs to go by.
-    public func survey(_ photo: Photo, isFlash: Bool, focal: Float? = nil, known: TableCamera? = nil) -> TableCamera? {
-        let studs = Calibration(TableScene(photo), focal: focal ?? known?.focal ?? TableCamera.focal(width: photo.width, height: photo.height))?.camera
-        // Many measurements are better than one, as long as nobody has moved the camera.
-        guard let start = known.flatMap({ k in studs.map { abs($0.distance / k.distance - 1) < 0.02 && simd_distance($0.up, k.up) < 0.03 } ?? true ? k : nil }) ?? studs else { return nil }
+    /// lie flat, with all their edges in view, a precise one. Takes two or three seconds. Nothing when there is not enough to go by.
+    public func survey(_ photo: Photo, isFlash: Bool, focal: Float? = nil, known: TableCamera? = nil, expected: Set<Int>? = nil) -> TableCamera? {
+        let studs = Calibration(TableScene(photo), focal: focal ?? known?.focal ?? TableCamera.focal(width: photo.width, height: photo.height))
         // Shadows blur some of the edges in room light.
-        return measure(photo, isFlash, from: start, outline: isFlash ? 0.7 : 0.6, share: isFlash ? 0.5 : 0.42)?.camera
+        func measured(_ start: TableCamera) -> (camera: TableCamera, anchors: Int, support: Float) {
+            let m = measure(photo, isFlash, from: start, outline: isFlash ? 0.7 : 0.6, share: isFlash ? 0.5 : 0.42, expected: expected)
+            return (m.camera, m.anchors, m.adjustment.fits.reduce(0, +))
+        }
+        guard let known else {
+            guard let studs else { return nil }
+            let new = measured(studs.camera)
+            return studs.isLikely || new.anchors > 0 ? new.camera : nil
+        }
+        // Many measurements are better than one, as long as nobody has moved the camera.
+        guard let studs, abs(studs.camera.distance / known.distance - 1) > 0.02 || simd_distance(studs.camera.up, known.up) > 0.03 else { return measured(known).camera }
+        let new = measured(studs.camera)
+        if studs.isClear { return new.camera }
+        // Where hardly any stud can be seen, the pieces tell whether the camera has been moved.
+        let old = measured(known), isMoved = new.anchors + old.anchors > 0 ? new.support > old.support * 1.25 : studs.isLikely
+        return isMoved ? new.camera : old.camera
     }
 
     /// Measures the camera by pieces that lie flat on the table.
-    func measure(_ photo: Photo, _ isFlash: Bool, from start: TableCamera, outline: Float, share: Float, most: Int = 32) -> (camera: TableCamera, anchors: Int, found: Int, adjustment: SearchScene.Adjustment)? {
+    func measure(_ photo: Photo, _ isFlash: Bool, from start: TableCamera, outline: Float, share: Float, most: Int = 32, expected: Set<Int>? = nil) -> (camera: TableCamera, anchors: Int, found: Int, adjustment: SearchScene.Adjustment) {
         let look = Look(photo, isFlash: isFlash, camera: start), scene = look.scene
-        var found = anchors(in: look, share: share, outline: outline, most: most)
+        var found = anchors(in: look, share: share, outline: outline, most: most, expected: expected)
         let count = found.count, assumed = SearchScene.Trial(distance: scene.overhead.distance, lean: .zero)
         guard count >= 4, var a = scene.adjusted(found, from: assumed) else { return (start, 0, count, .init(trial: assumed, offset: 0, fits: [], distances: [])) }
         // Some lie on others or were taken for something else.

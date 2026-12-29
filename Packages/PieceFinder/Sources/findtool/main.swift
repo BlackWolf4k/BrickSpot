@@ -444,7 +444,7 @@ case "lessons":
     }
 case "places", "why", "lay", "pace", "locate", "whatis", "survey", "reasons":
     // locate <sample> <element>…, whatis <sample> <x,y>…, survey <sample>…; see `sample`.
-    // CAMERA="<distance> <up x> <up y>" when it is known already.
+    // CAMERA="<distance> <up x> <up y>" when it is known already, or for `survey` what it is believed to be. BAG=<file> as for `shine`.
     let kit = Kit(library), finder = kit.finder, values = (ProcessInfo.processInfo.environment["CAMERA"] ?? "").split(separator: " ").compactMap { Float($0) }
     func given(_ p: Photo) -> TableCamera? {
         values.count == 3 ? TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(values[1], values[2], -1)), distance: values[0]) : nil
@@ -455,7 +455,7 @@ case "places", "why", "lay", "pace", "locate", "whatis", "survey", "reasons":
     }
     if args[2] == "survey" {
         for f in args[3...] {
-            let p = sample(f), start = Date(), c = finder.survey(p, isFlash: f.hasSuffix("flash"), known: given(p))
+            let p = sample(f), start = Date(), c = finder.survey(p, isFlash: f.hasSuffix("flash"), known: given(p), expected: expected(kit))
             print(f.split(separator: "/").last!, c.map { String(format: "%.1f mm above the table, tilt %.2f° (%.4f %.4f)", $0.distance, $0.tilt, $0.up.x, $0.up.y) } ?? "unknown", String(format: "%.2f s", Date().timeIntervalSince(start)))
         }
         exit(0)

@@ -599,7 +599,7 @@ final class Spotter {
         if camera.stand?.camera == nil {
             obstacle = .measuring
             let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? camera.feed?.equivalentFocal ?? 26)
-            guard let new = await Self.survey(picture, isFlash, focal, nil, finder) else { return nil }
+            guard let new = await Self.survey(picture, isFlash, focal, nil, expected: openBags, finder) else { return nil }
             camera.stand?.set(new)
         }
         guard let stand = camera.stand?.camera, !Task.isCancelled else { return nil }
@@ -631,7 +631,7 @@ final class Spotter {
         camera.stand?.isFresh = true
         survey?.cancel()
         survey = Task(priority: .utility) {
-            guard let new = await Self.survey(v.picture, v.isFlash, known.focal, known, finder), !Task.isCancelled else { return }
+            guard let new = await Self.survey(v.picture, v.isFlash, known.focal, known, expected: openBags, finder), !Task.isCancelled else { return }
             camera.stand?.set(new)
         }
     }
@@ -812,7 +812,9 @@ final class Spotter {
     @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil, light: TableLight) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room, light: light) }
     @concurrent private static func light(in flash: Photo, _ finder: Finder) async -> TableLight { finder.light(in: flash, isFlash: true) }
     @concurrent private static func measured(_ meter: LightMeter, _ frame: CVPixelBuffer, _ finder: Finder) async -> LightMeter { finder.follow(meter, frame) }
-    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, _ finder: Finder) async -> TableCamera? { finder.survey(p, isFlash: isFlash, focal: focal, known: known) }
+    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, expected: Set<Int>?, _ finder: Finder) async -> TableCamera? {
+        finder.survey(p, isFlash: isFlash, focal: focal, known: known, expected: expected)
+    }
 
     @concurrent private static func photo(_ frame: CVPixelBuffer) async -> Photo? { Photo(frame) }
 

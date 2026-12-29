@@ -140,7 +140,7 @@ extension Finder {
         show("studs", studs)
         for (outline, share) in [(0.7, 0.5), (0.6, 0.42)] as [(Float, Float)] {
             let start = Date()
-            guard let m = measure(photo, isFlash, from: studs, outline: outline, share: share, most: 40) else { continue }
+            let m = measure(photo, isFlash, from: studs, outline: outline, share: share, most: 40)
             show("pieces", m.camera, String(format: "offset %.2f px, %d of %d, fit %.2f, %.1f s", m.adjustment.offset, m.anchors, m.found, m.adjustment.fits.reduce(0, +) / Float(max(1, m.adjustment.fits.count)), Date().timeIntervalSince(start)))
         }
     }

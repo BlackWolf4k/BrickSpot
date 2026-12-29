@@ -80,6 +80,16 @@ enum Toy {
         return p
     }
 
+    /// The same photo with dark rings on it, `radius` pixels wide.
+    static func ringed(_ p: Photo, at places: [SIMD2<Float>], radius: Float) -> Photo {
+        var p = p
+        for c in places {
+            let low = simd_max(c - radius - 2, .zero), high = simd_min(c + radius + 2, SIMD2(Float(p.width), Float(p.height)) - 1)
+            for y in Int(low.y)...Int(high.y) { for x in Int(low.x)...Int(high.x) where abs(simd_distance(SIMD2(Float(x), Float(y)), c) - radius) < 1 { p.pixels[y * p.width + x] = SIMD4(90, 90, 90, 255) } }
+        }
+        return p
+    }
+
     /// A photo as the live camera hands it over.
     static func frame(_ p: Photo) -> CVPixelBuffer? {
         var made: CVPixelBuffer?

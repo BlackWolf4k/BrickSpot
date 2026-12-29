@@ -295,7 +295,7 @@ Measured on an M2 with 16 GB:
 | Numbers in use, solid pieces | 10 minutes to collect, 12 seconds to learn | 8, of four tables | 3.7 MB |
 | Numbers in use, clear pieces | 40 seconds to collect, half a minute to learn and compare | 10, of five tables | 4.7 MB, 3.7 of them the same as above |
 | Learning from everything known so far | 16 minutes to collect, 2 to learn and compare | 28, of 16 tables | 13 MB |
-| All 113 tests | 3 to 5 minutes, most of it for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
+| All 114 tests | 3 to 5 minutes, most of it for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
 
 Collecting writes up to 18 MB of numbers, which are no longer needed after that. A saved table takes about 1.5 MB on the other computer.
 

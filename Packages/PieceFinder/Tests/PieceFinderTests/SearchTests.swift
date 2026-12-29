@@ -248,6 +248,18 @@ import simd
             #expect(abs(c.distance / distance - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°")
         }
     }
+
+    /// Black bricks hardly show their studs, but have reflections all over. Some of those lie like studs by chance, which must not make the camera jump.
+    @Test func cameraStaysWithoutStuds() throws {
+        var chance = SystemRandom(seed: 7), tiles: [Toy.Piece] = [], circles: [SIMD2<Float>] = []
+        for k in 0..<12 { tiles.append(Self.piece(k % 3 == 0 ? 17 : 14, Float(k % 4) * 62 - 95, Float(k / 4) * 33 + 15, Float(k) * 41)) }
+        for _ in 0..<90 { circles.append(SIMD2<Float>(600, 690) + SIMD2<Float>(520, 130) * SIMD2<Float>(chance.next(), chance.next())) }
+        let right = Self.camera.distance, focal = Self.camera.focal, photo = Toy.ringed(Toy.photo(tiles, Self.camera), at: circles, radius: 16)
+        let studs = try #require(Calibration(TableScene(photo), focal: focal)), wrong = studs.camera.distance
+        #expect(abs(wrong / right - 1) > 0.1 && !studs.isClear, "\(wrong) mm, \(studs.clarity)")
+        let c = try #require(Self.finder.survey(photo, isFlash: true, focal: focal, known: Self.camera))
+        #expect(abs(c.distance / right - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°")
+    }
 }
 
 @Suite struct ClearTests {
