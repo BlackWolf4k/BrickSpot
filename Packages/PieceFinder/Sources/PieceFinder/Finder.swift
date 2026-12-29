@@ -267,12 +267,12 @@ public final class Finder: Sendable {
         var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = []
         for i in stride(from: 0, to: all.count, by: Self.atOnce) where !Task.isCancelled {
             out += Parallel.map(min(Self.atOnce, all.count - i)) { j in
-                let found = polished(all[i + j], in: look), s = confirmed(found, in: look)
-                guard Self.match(s.score) > least else { return nil }
+                let found = polished(all[i + j], in: look), s = confirmed(found, in: look), isApart = isApart(found, in: look)
+                guard isApart || Self.match(s.score) > least else { return nil }
                 var rivals = (rivals(of: found, .along, in: look, expected: expected) + larger(than: found, in: look)).map(weighed)
-                guard Self.chance(s, Self.best(rivals)) > Rules.doubtful.alone else { return nil }
+                guard Self.chance(s, Self.best(rivals), isApart: isApart) > Rules.doubtful.alone else { return nil }
                 rivals = Self.best(rivals + self.rivals(of: found, .askew, in: look, expected: expected).map(weighed))
-                let chance = Self.chance(s, rivals)
+                let chance = Self.chance(s, rivals, isApart: isApart)
                 return chance > Rules.doubtful.alone ? (s, chance, rivals) : nil
             }.compactMap { $0 }
         }
@@ -306,7 +306,33 @@ public final class Finder: Sendable {
     private static func best(_ all: [Sighting]) -> [Sighting] { Dictionary(grouping: all, by: \.part).values.map { $0.max { $0.score < $1.score }! }.sorted { $0.score > $1.score } }
 
     /// How likely it is that this part lies there, and neither another one nor none at all. The scores were learned for just that.
-    private static func chance(_ s: Sighting, _ rivals: [Sighting]) -> Float { let e = exp(s.score); return e / (1 + e + rivals.reduce(0) { $0 + exp($1.score) }) }
+    private static func chance(_ s: Sighting, _ rivals: [Sighting], isApart: Bool) -> Float {
+        let e = exp(s.score)
+        return e / ((isApart ? nothingApart : 1) + e + rivals.reduce(0) { $0 + exp($1.score) })
+    }
+
+    /// How much still speaks for nothing at all, where a piece seems to lie apart from the others; 1 elsewhere.
+    private static let nothingApart: Float = 0.05
+
+    /// Whether a piece would lie apart from all others there: its whole outline can be seen, and next to it there is only the table. A small piece
+    /// shows little that speaks for it, and in a pile the same lines may belong to something larger. Here they cannot. Some piece of just this shape
+    /// lies there, and only which one is open.
+    private func isApart(_ s: Sighting, in look: Look) -> Bool {
+        let scene = look.scene, table = evidence(nil, in: look), own = evidence(parts[s.part].color, in: look)
+        // What looks like the table itself cannot be told from it.
+        guard own.ofTable < -1.5 else { return false }
+        var all: Float = 0, seen: Float = 0, free: Float = 0
+        for p in s.fit.view.outline {
+            let q = p.at + scene.center, o = q + p.normal * 4
+            all += p.length
+            seen += min(1, scene.line(near: q, p.normal, reach: 2).clarity / 0.6) * p.length
+            guard o.x >= 0, o.y >= 0, Int(o.x) < scene.width, Int(o.y) < scene.height else { continue }
+            let i = Int(o.y) * scene.width + Int(o.x)
+            if table[i] > max(0, own[i]) { free += p.length }
+        }
+        // Where a tenth of it touches something, that is often just a piece of which this is a part.
+        return free > 0.9 * all && seen > 0.85 * all
+    }
 
     /// From which chance on a place counts as sure. What colours look like in room light that were never seen on a table is anybody's guess.
     private func sureChance(_ color: Int, _ source: Plastic.Light) -> Float {

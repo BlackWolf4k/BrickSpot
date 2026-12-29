@@ -113,6 +113,19 @@ import simd
         #expect(certainty(nil) == .maybe && certainty([60, 61]) == .maybe && certainty([60]) == .sure)
     }
 
+    /// Little speaks for a small piece, because there is so little to see of it. Alone on the table that is enough: it cannot be a part of something
+    /// larger there.
+    @Test func smallOnesAreSureWhenApart() throws {
+        let tiny = Toy.part(62, 1, 1, hasStuds: false, .black), wide = Toy.part(63, 2, 4, hasStuds: false, .black), finder = Toy.finder([tiny, wide]), turn = Float(20)
+        func find(_ others: [Toy.Piece]) -> Finder.Find? {
+            finder.find(62, in: Look(Toy.photo([Toy.Piece(part: tiny, color: .black, at: .zero, degrees: turn)] + others, Self.camera), isFlash: true, camera: Self.camera)).first
+        }
+        let side = 12 * SIMD2(cos(turn * .pi / 180), sin(turn * .pi / 180))
+        let apart = find([]), beside = find([Toy.Piece(part: wide, color: .black, at: side, degrees: turn)])
+        #expect(apart?.certainty == .sure, "\(apart.map { ($0.score, $0.chance) } as Any)")
+        #expect(beside?.certainty != .sure, "\(beside.map { ($0.score, $0.chance) } as Any)")
+    }
+
     /// Black plastic mirrors the room, and may look much lighter than it is for that. Still it is no grey plastic, and grey is no black.
     @Test(arguments: [(0.02, true), (0.09, true), (0.15, true), (0.25, false)] as [(Float, Bool)]) func blackMirrorsTheRoom(level: Float, isBlack: Bool) throws {
         let greys = [72: (SIMD3<Float>(100, 100, 100), false), 71: (SIMD3<Float>(150, 150, 150), false)], palette = greys.merging([0: (SIMD3(27, 42, 52), false)]) { a, _ in a }
