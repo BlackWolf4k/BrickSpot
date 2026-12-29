@@ -141,6 +141,10 @@ enum Tour {
                 let panels = NSApp.windows.flatMap { [$0] + $0.sheets }.compactMap { $0 as? NSOpenPanel }
                 print("tell: canceled", panels.count)
                 for p in panels { p.cancel(nil) }
+            // What the app complains about, which is settled by that as with OK
+            case "problem":
+                print("tell: problem", model.problem ?? "none", "| manual", model.reader?.url.lastPathComponent ?? "none", "| camera", model.spotter.camera.feed == nil ? "closed" : "open")
+                model.dismissProblem()
             case "windows": for w in NSApp.windows where w.isVisible { print("tell: window", w.identifier?.rawValue ?? "-", w.title, w.frame.size, "restorable", w.isRestorable, "frame saved as", w.frameAutosaveName) }
             #if RELEASE
             // An iPhone shows up, or walks away.

@@ -760,6 +760,14 @@ final class Spotter {
         close()
     }
 
+    #if RELEASE
+    /// No manual is open any more, so nobody needs the camera.
+    func rest() {
+        stop()
+        lastTurn = nil
+    }
+    #endif
+
     private func forgetTable() {
         photographing?.cancel()
         seen = nil

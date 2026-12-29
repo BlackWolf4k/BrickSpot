@@ -35,6 +35,8 @@ BrickSpot writes no files and remembers nothing, so the next start is like the f
 xattr -dr com.apple.quarantine /Applications/BrickSpot.app
 ```
 
+So far, only the manual of set 10367 has been tried. Others should work as well if they show a numbered step with a parts box, and a parts list at the end. If a PDF is not a building manual, BrickSpot says so and goes back to its start page.
+
 Before you give the app to somebody else, look at the terms mentioned under "Sources and licences".
 
 ## Start the Debug version

@@ -84,8 +84,11 @@ final class CameraLink {
         guard let feed else { state = .missing; return nil }
         if !isAwake {
             // The picture has to be on screen before the camera starts, or it stays black.
-            for _ in 0..<40 where feed.layer.superlayer == nil { try? await Task.sleep(for: .milliseconds(25)) }
+            for _ in 0..<40 where feed.layer.superlayer == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(25)) }
+            guard !Task.isCancelled else { return nil }
             await feed.start()
+            // It may have been closed in the meantime, and nobody else would switch it off again.
+            guard self.feed === feed else { feed.stop(); return nil }
             isAwake = true
         }
         for _ in 0..<150 where feed.frame == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }

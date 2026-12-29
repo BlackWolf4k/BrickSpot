@@ -163,7 +163,13 @@ final class AppModel {
                 if isFirst, reader.page == 1 { reader.goToFirstStep() }
             }
         } catch is CancellationError {
-        } catch { if self.reader === reader { problem = error.localizedDescription } }
+        } catch {
+            guard self.reader === reader else { return }
+            // Without a manual, there is nothing to do but to choose another one.
+            problem = error.localizedDescription
+            self.reader = nil
+            spotter.rest()
+        }
     }
     #else
     private func startImport(of reader: Reader) {
