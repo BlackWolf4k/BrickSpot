@@ -140,6 +140,8 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 
 `./build-app.sh` builds the app anew and replaces `BrickSpot.app`. Quit BrickSpot first. `BrickSpot.xcodeproj` opens the project in Xcode.
 
+`./build-app.sh 0.1` builds a version to keep or to pass on, here `Versions/0.1/BrickSpot.app`. It has no storage: the code that sends pictures and reports to another computer is not in it, and neither are "Calibrate" and the Save button. Version 0.1 is what the git tag `v0.1` holds. It still needs this project folder for the parts library and the manual.
+
 | Folder | Content |
 |---|---|
 | `App` | the window: manual, import popup, camera side |
@@ -151,9 +153,10 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
 | `Tools` | the script that trains the search, and one that moves working files to the other computer |
+| `Versions` | versions that were kept, such as 0.1 |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
-- The project is a git repository on this Mac only. The app, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
+- The project is a git repository on this Mac only. The app, the kept versions, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
 - `Config/signing.keychain-db` holds a certificate that is only for BrickSpot on this Mac. Thanks to it, macOS keeps the permissions after a new build. Without the file the app still builds, but macOS asks again.
 - Raise `ManualIndex.currentVersion` whenever the recognition of drawings changes. Saved results are then made anew.
 - Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples. See "What training and tests need".

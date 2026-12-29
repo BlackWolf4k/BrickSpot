@@ -5,12 +5,19 @@ import Foundation
 /// Where everything the app collects goes: a folder on another computer, such as a NAS, that `Config/storage.json` names. It goes there straight
 /// from memory. Without that file, nothing is kept.
 nonisolated enum Storage {
+    /// Versions that are passed on have no storage; see `build-app.sh`.
+    #if WITHOUT_STORAGE
+    static let isIncluded = false
+    static let depot: Depot? = nil
+    #else
+    static let isIncluded = true
     static let depot: Depot? = {
         // What a script makes up does not belong there: it names a place of its own, or nothing is kept.
         if let own = Settings.argument("storage") { return Depot.Place(contentsOf: URL(fileURLWithPath: own)).map(Depot.init) }
         guard Settings.argument("tour") == nil else { return nil }
         return ProjectFolder.places("Config/storage.json").lazy.compactMap(Depot.Place.init).first.map(Depot.init)
     }()
+    #endif
 
     /// A name that sorts by time.
     static func name(at time: Date) -> String {

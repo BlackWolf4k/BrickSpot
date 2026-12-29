@@ -9,6 +9,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             CameraSettings(spotter: spotter)
+            #if !WITHOUT_STORAGE
             Section {
                 Toggle(isOn: $spotter.isCalibrating) {
                     Text("Calibrate")
@@ -21,6 +22,7 @@ struct SettingsView: View {
                     StorageNote()
                 }
             }
+            #endif
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
@@ -56,6 +58,7 @@ private struct CameraSettings: View {
     }
 }
 
+#if !WITHOUT_STORAGE
 /// Where the reports go, and how much room is left there.
 private struct StorageNote: View {
     @State private var state: Depot.State?
@@ -84,3 +87,4 @@ private struct StorageNote: View {
         return kept + ": \(part) of \(depot.place.gigabytes.formatted()) GB used." + waiting + " When it is full, the oldest make room for new ones. The tables you save stay for good."
     }
 }
+#endif

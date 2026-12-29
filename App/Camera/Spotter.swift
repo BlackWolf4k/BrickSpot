@@ -98,8 +98,9 @@ final class Spotter {
         didSet { Settings.set(usesFlash, for: "Flash"); restart() }
     }
 
-    /// Whether the user tells the search how it does, by clicking into the live picture. What is picked up counts in any case.
-    var isCalibrating = Settings.value("Calibrate") ?? true {
+    /// Whether the user tells the search how it does, by clicking into the live picture. What is picked up counts in any case. Nobody is asked if
+    /// there is nowhere to keep the answers.
+    var isCalibrating = Storage.isIncluded && (Settings.value("Calibrate") ?? true) {
         didSet { Settings.set(isCalibrating, for: "Calibrate"); film() }
     }
 

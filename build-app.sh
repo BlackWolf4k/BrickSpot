@@ -1,5 +1,8 @@
 #!/bin/zsh
 # Builds BrickSpot and puts it into this folder, ready to be started with a double-click.
+#
+# With a number, as in "./build-app.sh 0.1", it builds a version to keep or to pass on, which gets a folder of its own in "Versions". That one has
+# no storage: the code that sends reports and pictures to another computer is not even in it.
 set -e
 cd "${0:A:h}"
 build=$(mktemp -d)
@@ -7,8 +10,16 @@ trap 'rm -rf "$build"' EXIT
 # Every build gets a number of its own, which "About BrickSpot" shows: how many commits there are, with ".1" if something has changed since.
 number=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 [[ -z "$(git status --porcelain -- App Packages Config BrickSpot.xcodeproj 2>/dev/null)" ]] || number="$number.1"
-xcodebuild -project BrickSpot.xcodeproj -scheme BrickSpot -configuration Release -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$build" -quiet ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$number" build
+place=BrickSpot.app
+extra=()
+if [[ -n "$1" ]]; then
+  place="Versions/$1/BrickSpot.app"
+  extra=(MARKETING_VERSION="$1" SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) WITHOUT_STORAGE')
+fi
+xcodebuild -project BrickSpot.xcodeproj -scheme BrickSpot -configuration Release -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$build" -quiet ONLY_ACTIVE_ARCH=YES CURRENT_PROJECT_VERSION="$number" $extra build
 app="$build/Build/Products/Release/BrickSpot.app"
+# It has no reason to ask for the local network.
+[[ -z "$1" ]] || plutil -remove NSLocalNetworkUsageDescription "$app/Contents/Info.plist"
 
 # Always signed with the same certificate, the app keeps its permissions in macOS. Without the file it works too, but macOS asks again.
 keys="$PWD/Config/signing.keychain-db"
@@ -17,6 +28,7 @@ if [[ -f "$keys" ]]; then
   codesign --force --deep --sign "BrickSpot on this Mac" --keychain "$keys" "$app"
 fi
 
-rm -rf BrickSpot.app
-ditto "$app" BrickSpot.app
-echo "BrickSpot.app is ready: version $(defaults read "$PWD/BrickSpot.app/Contents/Info.plist" CFBundleShortVersionString), build $number."
+rm -rf "$place"
+mkdir -p "${place:h}"
+ditto "$app" "$place"
+echo "$place is ready: version $(defaults read "$PWD/$place/Contents/Info.plist" CFBundleShortVersionString), build $number."

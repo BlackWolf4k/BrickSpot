@@ -1,3 +1,4 @@
+#if !WITHOUT_STORAGE
 import Foundation
 
 /// A connection to an SFTP server: questions go out in order, and every answer finds whoever waits for it.
@@ -150,3 +151,4 @@ struct Message: Sendable {
         return data.subdata(in: position..<position + count)
     }
 }
+#endif

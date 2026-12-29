@@ -1,3 +1,4 @@
+#if !WITHOUT_STORAGE
 import Foundation
 
 /// Where BrickSpot keeps what it collects: a folder on another computer, used as a ring. Once a shelf is full, its oldest files make room for new
@@ -191,3 +192,4 @@ public actor Depot {
 
     public func disconnect() async { await folder.disconnect() }
 }
+#endif
