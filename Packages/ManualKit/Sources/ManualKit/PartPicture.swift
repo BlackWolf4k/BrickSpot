@@ -51,7 +51,8 @@ struct PartPicture: Sendable {
         func weight(_ bin: (count: Int, r: Int, g: Int, b: Int)) -> Double {
             Double(bin.count) * (Double(bin.r + bin.g + bin.b) / Double(3 * bin.count) < 28 ? 0.25 : 1)
         }
-        guard let best = bins.values.max(by: { weight($0) < weight($1) }), best.count > 0 else { return RGB(128, 128, 128) }
+        // Of two shades that are equally common, it is always the same one.
+        guard let best = bins.max(by: { (weight($0.value), $0.key) < (weight($1.value), $1.key) })?.value, best.count > 0 else { return RGB(128, 128, 128) }
         return RGB(UInt8(best.r / best.count), UInt8(best.g / best.count), UInt8(best.b / best.count))
     }
 }

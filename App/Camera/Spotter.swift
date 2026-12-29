@@ -99,9 +99,11 @@ final class Spotter {
 
     /// Whether the user tells the search how it does, by clicking into the live picture. What is picked up counts in any case. Nobody is asked if
     /// there is nowhere to keep the answers.
-    var isCalibrating = Storage.isIncluded && (Settings.value("Calibrate") ?? true) {
-        didSet { Settings.set(isCalibrating, for: "Calibrate"); film() }
+    var isCalibrating: Bool {
+        get { wantsToCalibrate && Storage.isThere }
+        set { wantsToCalibrate = newValue; Settings.set(newValue, for: "Calibrate"); film() }
     }
+    private var wantsToCalibrate = Settings.value("Calibrate") ?? true
 
     /// Somebody looks at the table in a browser.
     @ObservationIgnored var isShared = false

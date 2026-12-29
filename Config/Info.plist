@@ -2,9 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>ProjectFolder</key>
-	<string>$(SRCROOT)</string>
 	<key>NSCameraUseContinuityCameraDeviceType</key>
 	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>BrickSpot opens the building manuals that you keep there, and saves what it has read next to them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>BrickSpot opens the building manuals that you keep there, and saves what it has read next to them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>BrickSpot opens the building manuals that you keep there, and saves what it has read next to them.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>BrickSpot opens the building manuals that you keep there, and saves what it has read next to them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>BrickSpot opens the building manuals that you keep there, and saves what it has read next to them.</string>
 </dict>
 </plist>

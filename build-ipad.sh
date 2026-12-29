@@ -8,6 +8,10 @@
 # developer mode. Without such an account, use BrickSpot in the iPad's browser instead, see the README.
 set -e
 cd "${0:A:h}"
+# The parts library is too large for the repository.
+for file in Library/LDraw/complete.zip Library/Rebrickable/elements.csv.gz; do
+  [[ -f "$file" ]] || { echo "$file is missing. The README says under \"Sources and licences\" where to get it." >&2; exit 1; }
+done
 team=$1
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT

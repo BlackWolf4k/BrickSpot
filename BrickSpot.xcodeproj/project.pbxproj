@@ -16,6 +16,7 @@
 		B0000000000000000000A013 /* PieceFinder in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A113 /* PieceFinder */; };
 		B0000000000000000000A014 /* Depot in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A114 /* Depot */; };
 		B0000000000000000000A021 /* Library in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000B021 /* Library */; };
+		B0000000000000000000A022 /* Library in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000B021 /* Library */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -202,6 +203,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B0000000000000000000A022 /* Library in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -288,7 +290,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = BrickSpot;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSCameraUsageDescription = "BrickSpot looks for the piece you picked in the live picture of your iPhone.";
-				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "BrickSpot opens the building manuals in your project folder.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BrickSpot saves what you say about its lights, with pictures of the table, on your own NAS.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -313,12 +314,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEPLOYMENT_POSTPROCESSING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = BrickSpot;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSCameraUsageDescription = "BrickSpot looks for the piece you picked in the live picture of your iPhone.";
-				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "BrickSpot opens the building manuals in your project folder.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BrickSpot saves what you say about its lights, with pictures of the table, on your own NAS.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -327,6 +328,7 @@
 				MARKETING_VERSION = 0.2;
 				PRODUCT_BUNDLE_IDENTIFIER = local.brickspot;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRIP_STYLE = debugging;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;

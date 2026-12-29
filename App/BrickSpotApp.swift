@@ -65,6 +65,11 @@ struct ManualCommands: Commands {
     private var reader: Reader? { model.reader }
 
     var body: some Commands {
+        #if os(macOS)
+        CommandGroup(replacing: .appInfo) {
+            Button("About BrickSpot") { Credits.showAbout() }
+        }
+        #endif
         CommandGroup(replacing: .newItem) {
             Button("Open Manual…") { model.isChoosingFile = true }
                 .keyboardShortcut("o")

@@ -125,6 +125,9 @@ enum Tour {
             case "wrong": model.correctTarget()
             case "away": model.look(for: nil)
             case "import": model.importAgain()
+            // A manual that the user chooses, such as `bring /tmp/manual.pdf`
+            case "bring": model.bring(URL(fileURLWithPath: words.dropFirst().joined(separator: " ")))
+            case "about": Credits.showAbout()
             // With `-share here`: what a browser on this Mac has to open
             case "share": print("tell: share", model.share.link, model.share.state, "guests", model.share.guestCount)
             // The camera side: `source samples`, `find 4211043 2` as a step that needs two of them, `reach flashing`, `settle`, `tell`, `sample 1`, `rotate`

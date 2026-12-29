@@ -16,18 +16,23 @@ struct SettingsView: View {
             ShareSettings(share: share)
             #endif
             #if !WITHOUT_STORAGE
-            Section {
-                Toggle(isOn: $spotter.isCalibrating) {
-                    Text("Calibrate")
-                    Text("Double-click a light in the live picture if it is right, or a brick that was missed. Right-click a light if it is wrong. Then save the table, because the search learns most from those.")
-                }
-                .toggleStyle(.checkbox)
-            } header: { Text("Help the search to get better") } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("The bricks that you take off the table count as found in any case.")
-                    StorageNote()
+            if Storage.isThere {
+                Section {
+                    Toggle(isOn: $spotter.isCalibrating) {
+                        Text("Calibrate")
+                        Text("Double-click a light in the live picture if it is right, or a brick that was missed. Right-click a light if it is wrong. Then save the table, because the search learns most from those.")
+                    }
+                    .toggleStyle(.checkbox)
+                } header: { Text("Help the search to get better") } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("The bricks that you take off the table count as found in any case.")
+                        StorageNote()
+                    }
                 }
             }
+            #endif
+            #if os(iOS)
+            Section {} footer: { Text(Credits.text) }
             #endif
         }
         .formStyle(.grouped)
@@ -85,7 +90,7 @@ private struct StorageNote: View {
     }
 
     private var text: String {
-        guard let depot = Storage.depot else { return "Nothing of it is kept, because no storage is set up. The README says how to do that." }
+        guard let depot = Storage.depot else { return "Nothing of it is kept, because this is only a test." }
         let kept = "Reports are kept on your own storage, with pictures and a short clip of the table"
         guard let state else { return kept + "." }
         let waiting = state.waiting == 0 ? "" : state.waiting == 1 ? " One file is waiting." : " \(state.waiting) files are waiting."

@@ -139,8 +139,7 @@ private struct SaveButton: View {
     }
 
     private var help: String {
-        if Storage.depot == nil { return "No storage is set up to save to. The README says how to do that." }
-        return switch spotter.saving {
+        switch spotter.saving {
         case .no, .underway: "Keeps this picture with every brick you marked as right, missed or wrong. The search learns most from these."
         case .late: "The storage can't be reached right now. The table is sent as soon as it is back."
         case .done: "This table is on your storage. After more marks, you can save it again."

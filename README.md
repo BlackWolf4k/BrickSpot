@@ -10,7 +10,24 @@ Double-click `BrickSpot.app`. It opens the manual in the `Manuals` folder by its
 
 - macOS asks once whether BrickSpot may open files in your Documents folder, and once whether it may use the camera. It needs both.
 - A new manual is read through once, which takes about a minute for set 10367. The result is saved next to the PDF as a `.brickindex` file.
-- The app has to stay in this folder, because it also uses `Library`, `Samples` and `Config`.
+- On this Mac, leave the app in this folder: it finds the manual, the samples and the place of the storage next to it. It also runs without them, see "On another Mac".
+
+## On another Mac
+
+`BrickSpot.app` brings along everything it needs, also the shapes of all parts. It runs on any Mac with an Apple chip (M1 or later) and macOS 26 or later. Nothing has to be installed there.
+
+1. **Copy the app**, about 140 MB. With a USB stick or a shared folder, it then opens with a double-click. After AirDrop or a download, macOS stops it the first time, see below.
+2. **Copy the `Manuals` folder too**, and keep it next to the app. Then the manual opens by itself, and it does not have to be read again. Without it, BrickSpot asks for a PDF, and "Find a manual" opens the page of the LEGO Group where they are.
+3. **Bring the iPhone.** It shows up as a camera if it is signed in to the same Apple Account as the Mac, with Wi-Fi and Bluetooth on. macOS asks once whether BrickSpot may use the camera, and once for the folder if the manual is on the desktop, in Documents, in Downloads or on a USB stick.
+
+**If macOS stops it:** the message says that Apple could not check BrickSpot. For that check, the app would have to come from a paid developer account. Click Done, open System Settings > Privacy & Security, scroll down to Security, and click "Open Anyway". The button is there for about an hour. macOS asks for the password once, and never stops this copy again. Then drag the app into another folder once, for example Applications. Until you do, macOS starts it from a protected copy, which does not see the `Manuals` folder. If there is no such button, take the mark off that AirDrop or the browser has put on the app:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/BrickSpot.app
+```
+
+- Calibrate and the Save button are only there if a storage is set up. For that, copy the `Config` folder with `storage.json` next to the app, and set up `ssh` on that Mac as described under "What is collected". Leave the certificate in that folder out.
+- To give the app to somebody else, build a version without the storage, see "Change it", and leave out the manual. Before that, look at the terms mentioned under "Sources and licences".
 
 ## Set up the camera
 
@@ -59,7 +76,7 @@ The left half shows one page of the manual, the right half the live picture. As 
 ### Settings
 
 - **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
-- **Calibrate** lets you say with clicks whether lights are right, wrong or missing. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. When you have gone through the lights and marked what was wrong or missed, save the table: tables you have checked yourself are what the search learns most from. See "What is collected".
+- **Calibrate** lets you say with clicks whether lights are right, wrong or missing. It is only there if a storage is set up, because otherwise nothing of it could be kept. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. When you have gone through the lights and marked what was wrong or missed, save the table: tables you have checked yourself are what the search learns most from. See "What is collected".
 
 ## On an iPad
 
@@ -153,7 +170,7 @@ BrickSpot uses one camera of the iPhone only. A Mac gets the wide-angle one as "
 
 ## What is collected
 
-Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot sends what you say about the lights, and pictures of the table, to a folder on another computer of yours, such as a NAS:
+Without the file `Config/storage.json` next to the app, nothing is kept, and Calibrate and the Save button are not there. With it, BrickSpot sends what you say about the lights, and pictures of the table, to a folder on another computer of yours, such as a NAS:
 
 ```json
 { "host": "nas", "path": "/home/bricks", "gigabytes": 25 }
@@ -190,7 +207,7 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 
 `./build-ipad.sh` builds the app for the iPad, see "On an iPad".
 
-`./build-app.sh 0.1` builds a version to keep or to pass on, here `Versions/0.1/BrickSpot.app`. It has no storage: the code that sends pictures and reports to another computer is not in it, and neither are "Calibrate" and the Save button. Version 0.1 is what the git tag `v0.1` holds. It still needs this project folder for the parts library and the manual.
+`./build-app.sh 0.1` builds a version to keep or to pass on, here `Versions/0.1/BrickSpot.app`. It has no storage: the code that sends pictures and reports to another computer is not in it, and neither are "Calibrate" and the Save button. Version 0.1 is what the git tag `v0.1` holds. It is older than the rest and still needs this project folder for the parts library.
 
 | Folder | Content |
 |---|---|
@@ -199,7 +216,7 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 | `Packages/PieceFinder` | finds pieces in camera pictures |
 | `Packages/BrickParts` | reads shapes from the parts library |
 | `Packages/Depot` | keeps what is collected on another computer |
-| `Library` | the parts library and the list of element numbers, as downloaded |
+| `Library` | the parts library and the list of element numbers, as downloaded; every build puts them into the app |
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
 | `Tools` | the script that trains the search, and one that moves working files to the other computer |
@@ -239,7 +256,7 @@ Measured on an M2 with 16 GB:
 | Numbers in use, solid pieces | 10 minutes to collect, 12 seconds to learn | 8, of four tables | 3.7 MB |
 | Numbers in use, clear pieces | 40 seconds to collect, half a minute to learn and compare | 10, of five tables | 4.7 MB, 3.7 of them the same as above |
 | Learning from everything known so far | 16 minutes to collect, 2 to learn and compare | 28, of 16 tables | 13 MB |
-| All 101 tests | 3 minutes, 2 of them for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
+| All 108 tests | 3 minutes, 2 of them for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
 
 Collecting writes up to 18 MB of numbers, which are no longer needed after that. A saved table takes about 1.5 MB on the other computer.
 
@@ -254,7 +271,7 @@ To record more, start a debug build with `-record <folder>`; `App/Support/Record
 ## Sources and licences
 
 - **Manual:** [LEGO building instructions for set 10367](https://www.lego.com/en-us/service/building-instructions/10367), file [6597293.pdf](https://assets.prod.dbix.i.lego.com/pdf/10367/6597293.pdf). It belongs to the LEGO Group and is here for personal use only.
-- **Shapes:** [LDraw Parts Library](https://library.ldraw.org) by its authors, who are named in each file. Licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), some files under [CC BY 2.0](http://creativecommons.org/licenses/by/2.0/); see the [LDraw notes](https://library.ldraw.org/library/official/CAreadme.txt). The downloaded files are unchanged. BrickSpot modifies the shapes when it reads them: it adds the dents under the studs.
+- **Shapes:** [LDraw Parts Library](https://library.ldraw.org) by its authors, who are named in each file. Licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), some files under [CC BY 2.0](http://creativecommons.org/licenses/by/2.0/); see the [LDraw notes](https://library.ldraw.org/library/official/CAreadme.txt). The downloaded files are unchanged, also in the app, which names them in "About BrickSpot". BrickSpot modifies the shapes when it reads them: it adds the dents under the studs.
 - **Element numbers:** `elements.csv.gz` from [Rebrickable](https://rebrickable.com/downloads/). Their website did not let their terms be read automatically, so look at them before you pass the app on.
 
 LEGO® is a trademark of the LEGO Group, which does not sponsor, authorise or endorse BrickSpot. If you ever share this project, leave out `Manuals`, and mind the LEGO Group's [Fair Play](https://www.lego.com/en-us/legal/notices-and-policies/fair-play) rules.

@@ -1,20 +1,27 @@
 import BrickParts
 import Foundation
 
-/// What lies in the project next to the app: manuals, the part library, camera samples. An iPad has no such folder: there, the app brings the part
-/// library along, and keeps the rest in the folder of its own that Files shows.
+/// What may lie in the project next to the app: manuals, camera samples, the place of the storage. The app runs without all of it, on any Mac. An
+/// iPad has no such folder: there, the app keeps these things in the folder of its own that Files shows.
 nonisolated enum ProjectFolder {
     #if os(macOS)
-    /// A folder of the given name next to the app, and the one in the project the app was built from.
+    /// Whatever has this name next to the app. What is certainly not there is left out: the app may lie in a folder that macOS guards, such as
+    /// Downloads, and nobody should be asked about that for nothing.
     static func places(_ name: String) -> [URL] {
-        let project = Bundle.main.object(forInfoDictionaryKey: "ProjectFolder") as? String
-        return [Bundle.main.bundleURL.deletingLastPathComponent().appending(path: name), project.map { URL(fileURLWithPath: $0).appending(path: name) }].compactMap { $0 }
+        var folders = [Bundle.main.bundleURL.deletingLastPathComponent()]
+        #if DEBUG
+        // Xcode builds into a folder far away from the project.
+        folders.append(URL(filePath: #filePath).appending(path: "../../.."))
+        #endif
+        return folders.map { $0.appending(path: name).standardizedFileURL }.filter { place in
+            do { return try place.checkResourceIsReachable() } catch { return (error as? CocoaError)?.code != .fileReadNoSuchFile }
+        }
     }
 
     /// A file that was open before.
     static func file(_ path: String) -> URL { URL(fileURLWithPath: path) }
     #else
-    static func places(_ name: String) -> [URL] { [URL.documentsDirectory.appending(path: name), Bundle.main.bundleURL.appending(path: name)] }
+    static func places(_ name: String) -> [URL] { [URL.documentsDirectory.appending(path: name)] }
 
     /// A file that was open before. The app's folder gets another path with every update.
     static func file(_ path: String) -> URL { places("Manuals")[0].appending(path: URL(fileURLWithPath: path).lastPathComponent) }
@@ -38,6 +45,6 @@ nonisolated enum ProjectFolder {
     }
     #endif
 
-    /// Opens the shapes of all LEGO parts, which takes a moment; nil when the library is missing. It is large, so nobody should hold on to it.
-    static func library() -> PartLibrary? { places("Library").lazy.compactMap { PartLibrary(folder: $0) }.first }
+    /// Opens the shapes of all LEGO parts, which the app brings along. That takes a moment. They are many, so nobody should hold on to them.
+    static func library() -> PartLibrary? { Bundle.main.resourceURL.flatMap { PartLibrary(folder: $0.appending(path: "Library")) } }
 }
