@@ -304,8 +304,8 @@ final class WebShare {
         case "sample": if let step = wish.id, abs(step) == 1 { spotter.showSample(step) }
         // While calibrating, as with the mouse
         case "mark": if spotter.isCalibrating, let place { spotter.report(at: place) }
-        case "right": if spotter.isCalibrating, let light = spotter.lights.first(where: { $0.id == wish.id && $0.state != .taken }) { spotter.report(at: light.middle) }
-        case "wrong": if spotter.isCalibrating, let light = spotter.lights.first(where: { $0.id == wish.id && $0.state != .taken }) { spotter.reject(light) }
+        case "right": if spotter.isCalibrating, let light = spotter.lights.first(where: { $0.id == wish.id && $0.isThere }) { spotter.report(at: light.middle) }
+        case "wrong": if spotter.isCalibrating, let light = spotter.lights.first(where: { $0.id == wish.id && $0.isThere }) { spotter.reject(light) }
         case "takeBack": spotter.withdrawReport()
         case "wrongTaken": spotter.rejectTaken()
         case "save": spotter.save()

@@ -134,7 +134,9 @@ private struct SearchStatus: View {
         VStack(alignment: .leading, spacing: 5) {
             if let words = spotter.words(needed: needed) {
                 StatusLine(words: words)
+                #if !RELEASE
                 if words.isComplete, isPicked { Button("Wrong piece?") { spotter.rejectTaken() }.linkButton().help("Takes it back, and looks again") }
+                #endif
                 if !words.note.isEmpty { Text(words.note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if hasHint, let hint = spotter.hint(needed: needed, isPicked: isPicked, .here) {
                     Text(hint)

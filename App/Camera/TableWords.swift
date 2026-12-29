@@ -11,11 +11,13 @@ struct StatusWords: Equatable {
     let text: String
     /// What to know besides.
     var note = ""
+    #if !RELEASE
     /// The last piece that was needed has just been picked up.
     var isComplete = false
+    #endif
 
     static func busy(_ text: String) -> StatusWords { StatusWords(kind: .busy, text: text) }
-    static func good(_ symbol: String, _ text: String, note: String = "", isComplete: Bool = false) -> StatusWords { StatusWords(kind: .good, symbol: symbol, text: text, note: note, isComplete: isComplete) }
+    static func good(_ symbol: String, _ text: String, note: String = "") -> StatusWords { StatusWords(kind: .good, symbol: symbol, text: text, note: note) }
     static func plain(_ symbol: String, _ text: String) -> StatusWords { StatusWords(kind: .plain, symbol: symbol, text: text) }
 }
 
@@ -23,7 +25,7 @@ extension Spotter {
     /// How the search is going for the piece that is lit up, of which a step needs so many.
     func words(needed: Int) -> StatusWords? {
         guard camera.state == .live else { return nil }
-        let lit = lights.filter { $0.state != .taken }
+        let lit = lights.filter(\.isThere)
         return switch phase {
         case .flashing: .busy(lit.isEmpty ? "Taking a closer look with the flash…" : "Looking for more with the flash…")
         case .looking: .busy(lit.isEmpty ? "Looking for it…" : "Looking for more…")
@@ -33,9 +35,20 @@ extension Spotter {
     }
 
     private func result(_ lit: [Light], _ needed: Int) -> StatusWords {
-        let sure = lit.count(where: \.isSure), left = needed - takenCount
+        let sure = lit.count(where: \.isSure)
         if !isKnown { return .plain("cube.transparent", "The part library doesn't have this shape, so it can't be lit up. Compare with the picture.") }
-        if left <= 0 { return .good("checkmark.circle.fill", needed == 1 ? "Got it!" : "Got all \(needed)!", isComplete: true) }
+        #if RELEASE
+        // Nobody counts what is taken, so there is no telling how many are still needed after that.
+        if isTouched, lit.isEmpty { return .plain("eye", "No more of them in sight.") }
+        let left = isTouched ? sure : needed
+        #else
+        let left = needed - takenCount
+        if left <= 0 {
+            var words = StatusWords.good("checkmark.circle.fill", needed == 1 ? "Got it!" : "Got all \(needed)!")
+            words.isComplete = true
+            return words
+        }
+        #endif
         if sure > 0 { return .good("scope", sure == 1 ? "Here it is!" : sure == 2 ? "Here are two!" : "\(sure) of them are lit up!", note: Self.note(sure: sure, more: lit.count - sure, left: left)) }
         if !lit.isEmpty {
             return .plain("questionmark.circle", lit.count == 1 ? "This could be it, with a match of \(Self.percent(lit)). Pick it up and compare." : "It could be one of these, with a match of \(Self.percent(lit)). Pick them up and compare.")
@@ -59,8 +72,11 @@ extension Spotter {
 
     /// What a click or two would do for the piece that is lit up; nothing if that is no use now.
     func hint(needed: Int, isPicked: Bool, _ wording: Wording) -> String? {
-        guard camera.state == .live, phase == .done, isKnown, needed > takenCount else { return nil }
-        let isLit = lights.contains { $0.state != .taken }
+        guard camera.state == .live, phase == .done, isKnown else { return nil }
+        #if !RELEASE
+        if needed <= takenCount { return nil }
+        #endif
+        let isLit = lights.contains(where: \.isThere)
         if !isPicked { return !isLit && canLookCloser ? "\(wording.click) the piece, and the flash takes a closer look." : "\(wording.click) the piece to keep it lit." }
         #if os(macOS) && !RELEASE
         guard isCalibrating else { return nil }
@@ -73,7 +89,7 @@ extension Spotter {
 
     /// What the doubtful lights may be instead, by their numbers in the manual, if there are no others.
     var rivals: [Int] {
-        let lit = lights.filter { $0.state != .taken }
+        let lit = lights.filter(\.isThere)
         guard phase == .done, !lit.isEmpty, !lit.contains(where: \.isSure) else { return [] }
         return Array(lit.flatMap(\.place.rivals).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }.prefix(3))
     }

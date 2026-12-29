@@ -17,8 +17,6 @@ final class Quest {
     /// How the search for it is going: `looking`, `flashing` or `done`.
     var phase = Spotter.Phase.looking
     var lights: [Spotter.Light] = []
-    /// Pieces that disappeared from where they were lit up.
-    var takenCount = 0
     /// Whether the part library knows what it looks like.
     var isKnown = true
 
@@ -37,15 +35,28 @@ final class Quest {
     /// The only part it can be.
     var element: ManualIndex.Element? { elements.count == 1 ? elements[0] : nil }
 
+    #if RELEASE
+    /// A lit piece has been taken since. Nobody counts them, so there is no telling how many are still needed.
+    var isTouched = false
+    /// How many are to be found.
+    var left: Int { count }
+    #else
+    /// Pieces that disappeared from where they were lit up.
+    var takenCount = 0
     /// How many are still to be found.
     var left: Int { count - takenCount }
+    #endif
 
     func isAbout(_ elements: [ManualIndex.Element], step: Int?) -> Bool { self.step == step && self.elements.map(\.id) == elements.map(\.id) }
 
     /// The table is another one.
     func startAnew() {
         lights = []
+        #if RELEASE
+        isTouched = false
+        #else
         takenCount = 0
+        #endif
         flashes = (0, nil)
         phase = .looking
     }

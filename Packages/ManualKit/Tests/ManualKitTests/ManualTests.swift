@@ -20,6 +20,7 @@ private let shapes = manual.appending(path: "../../../Library").standardizedFile
         #expect(s.inventory.allSatisfy { $0.elementID != nil })
         #expect(s.steps.stepNumbers == Array(1...318))
         #expect(s.steps.buildPages == 10...201)
+        #expect(s.steps.bags == [1, 24, 53, 76, 107, 130, 161, 195, 249])
         #expect(s.parts.allSatisfy { $0.match != nil })
         // What the steps call for has to add up to what is in the box, for nearly every part.
         var used = [Int](repeating: 0, count: s.inventory.count)

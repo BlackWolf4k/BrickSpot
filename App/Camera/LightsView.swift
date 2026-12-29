@@ -25,7 +25,7 @@ struct LightsView: View {
 
     var body: some View {
         ZStack {
-            let lit = lights.filter { $0.state != .taken }
+            let lit = lights.filter(\.isThere)
             Veil(outlines: lit.map { $0.outline.map(picture.point) })
                 .fill(.black.opacity(lit.isEmpty ? 0 : 0.32), style: FillStyle(eoFill: true))
                 .animation(.easeOut(duration: 0.25), value: lights)
@@ -68,12 +68,10 @@ private struct LitPiece: View {
     let outline: [CGPoint], middle: CGPoint
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var isOn = false
-    /// The check mark of a piece that was taken has been seen.
-    @State private var isOver = false
 
     var body: some View {
         let xs = outline.map(\.x), ys = outline.map(\.y), size = max((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
-        let shape = PieceOutline(points: outline), bright = Theme.highlight.mix(with: .white, by: 0.4), isTaken = light.state == .taken
+        let shape = PieceOutline(points: outline), bright = Theme.highlight.mix(with: .white, by: 0.4)
         // Small pieces get a ring around them, or they would be easy to miss.
         let ring = max(54, size * 1.5), needsRing = size < 38
         ZStack {
@@ -89,27 +87,38 @@ private struct LitPiece: View {
                 .opacity(needsRing ? 1 : isOn ? 0 : 0.9)
                 .position(middle)
         }
-        .opacity(isTaken ? 0 : light.state == .covered ? 0.3 : isOn ? 1 : 0.5)
-        .overlay {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 42, weight: .semibold))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.black.opacity(0.8), Theme.highlight)
-                .shadow(color: .black.opacity(0.4), radius: 8)
-                .scaleEffect(isTaken ? 1 : 0.3)
-                .opacity(isTaken && !isOver ? 1 : 0)
-                .position(middle)
-        }
+        .opacity(!light.isThere ? 0 : light.state == .covered ? 0.3 : isOn ? 1 : 0.5)
+        #if !RELEASE
+        .overlay { TakenMark(isTaken: !light.isThere).position(middle) }
+        #endif
         .animation(.bouncy(duration: 0.35), value: light.state)
-        .task(id: isTaken) {
-            guard isTaken, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
-            withAnimation(.easeOut(duration: 0.6)) { isOver = true }
-        }
         // The ring closes in on the piece, which leads the eye there.
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { isOn = true } }
         .accessibilityHidden(true)
     }
 }
+
+#if !RELEASE
+/// Shows for a moment that it was noticed when a lit piece is taken.
+private struct TakenMark: View {
+    let isTaken: Bool
+    @State private var isOver = false
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.system(size: 42, weight: .semibold))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.black.opacity(0.8), Theme.highlight)
+            .shadow(color: .black.opacity(0.4), radius: 8)
+            .scaleEffect(isTaken ? 1 : 0.3)
+            .opacity(isTaken && !isOver ? 1 : 0)
+            .task(id: isTaken) {
+                guard isTaken, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+                withAnimation(.easeOut(duration: 0.6)) { isOver = true }
+            }
+    }
+}
+#endif
 
 /// A soft band of light that passes over the table while the search is on.
 private struct Sweep: View {

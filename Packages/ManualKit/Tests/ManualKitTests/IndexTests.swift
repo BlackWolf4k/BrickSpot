@@ -15,7 +15,7 @@ import Testing
                                           pieces: [.init(candidates: [0], isCertain: true, identity: 7, outline: box(5, 5, 18, 15)), .init(candidates: [1, 0], isCertain: false, identity: 8, outline: box(22, 5, 35, 15))])
         let spot = ManualIndex.Spot(rect: CGRect(x: 10, y: 10, width: 30, height: 20), element: 2, quantity: 2, step: 3)
         return ManualIndex(version: version, source: source, elements: [element(0, grey, steps: [1, 3]), element(1, grey, steps: [3]), element(2, red, steps: [3]), element(3, grey, steps: [3]), element(4, grey, steps: [2, 9])],
-                           pages: [5: .init(spots: [spot], drawings: [drawing])], stepCount: 9)
+                           pages: [5: .init(spots: [spot], drawings: [drawing])], stepCount: 9, bags: [1, 3])
     }
 
     @Test func pointingFindsPiecesAndParts() throws {

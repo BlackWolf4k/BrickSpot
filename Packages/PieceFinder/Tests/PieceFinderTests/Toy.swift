@@ -61,7 +61,7 @@ enum Toy {
     static func finder(_ parts: [Finder.Part]) -> Finder { Finder(parts: parts, palette: [72: (SIMD3(100, 100, 100), false), 19: (SIMD3(215, 186, 140), false), 28: (SIMD3(137, 125, 98), false), 0: (SIMD3(27, 42, 52), false), 182: (SIMD3(240, 143, 28), true)]) }
 
     /// A piece on the table with its studs up: the place of its middle in millimetres from the one below the camera, y away from the viewer.
-    struct Piece { var part: Finder.Part, color: Color, at: SIMD2<Float>, degrees: Float }
+    struct Piece { var part: Finder.Part, color: Color, at: SIMD2<Float>, degrees: Float, isUpsideDown = false }
 
     static let size = SIMD2(1200, 900)
 
@@ -102,8 +102,8 @@ enum Toy {
         var light = [SIMD3<Float>](repeating: SIMD3(repeating: 1), count: w * h), random = SystemRandom(seed: 5)
         for p in pieces {
             let shape = p.part.shape!, up = SIMD3<Float>(0, 0, 1)
-            // The way it lies with its studs up.
-            let pose = shape.poses.max { $0.turn.act(up).z < $1.turn.act(up).z }!
+            // The way it lies with its studs up, or else down.
+            let pose = shape.poses.max { $0.turn.act(up).z * (p.isUpsideDown ? -1 : 1) < $1.turn.act(up).z * (p.isUpsideDown ? -1 : 1) }!
             let turn = simd_quatf(angle: p.degrees * .pi / 180, axis: up) * pose.turn, sun = simd_normalize(SIMD3<Float>(0.35, 0.5, 1.2))
             guard let v = PieceView(shape, Placement(turn: turn, at: SIMD3(p.at, pose.height)), Overhead(focal: camera.focal, distance: camera.distance)) else { continue }
             for y in 1..<(v.height - 1) { for x in 1..<(v.width - 1) {

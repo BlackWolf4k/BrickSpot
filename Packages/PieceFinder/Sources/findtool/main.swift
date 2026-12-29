@@ -166,6 +166,13 @@ func scene(_ path: String) -> TableScene {
     print(file(path).lastPathComponent, "\(p.width)×\(p.height)", String(format: "%.0f ms", Date().timeIntervalSince(start) * 1000))
     return s
 }
+/// The parts that are likely to lie on the table: BAG names a file with their element numbers.
+func expected(_ kit: Kit) -> Set<Int>? {
+    guard let path = ProcessInfo.processInfo.environment["BAG"], let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+    let numbers = Set(text.split(whereSeparator: \.isWhitespace).map(String.init))
+    return Set(kit.numbers.indices.filter { numbers.contains(kit.numbers[$0]) })
+}
+
 switch args[2] {
 case "poses":
     for n in args[3...] {
@@ -267,8 +274,9 @@ case "judge":
         guard let camera = table.position(for: frame) ?? finder.survey(sample(path + (hasFlash ? ":flash" : ":room")), isFlash: hasFlash) else { print("\(name): no studs"); continue }
         let looks = Dictionary(uniqueKeysWithValues: lights.map { ($0, look("\(path):\($0)", camera, finder)) }), places = table.pieces
         let there = (places + table.wrong).reduce(into: table.reviewed ?? []) { $0.formUnion($1.elements) }, known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
-        // Where everything is known, so are the parts that do not lie there.
-        let absent = table.reviewed == nil ? known.filter { !there.contains(kit.numbers[$0]) } : [], wanted = known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
+        // Where everything is known, so are the parts that do not lie there. If the bag is known, only its parts are asked for, as in the app.
+        let absent = table.reviewed == nil ? known.filter { !there.contains(kit.numbers[$0]) } : [], bag = expected(kit)
+        let wanted = bag.map { b in known.filter { b.contains($0) } } ?? known.filter { there.contains(kit.numbers[$0]) } + stride(from: 0, to: absent.count, by: 4).map { absent[$0] }
         var tallies: [String: Tally] = [:], flashes = 0
         for id in wanted {
             let n = kit.numbers[id], here = places.filter { $0.elements.contains(n) }, isFlexible = finder.parts[id].isFlexible
@@ -295,7 +303,7 @@ case "judge":
                 tallies[light] = t
             }
             for light in lights {
-                let found = finder.find(id, in: looks[light]!).map { Place($0, in: size) }.filter { isRight($0) || !isOpen($0, light) }
+                let found = finder.find(id, in: looks[light]!, expected: expected(kit)).map { Place($0, in: size) }.filter { isRight($0) || !isOpen($0, light) }
                 count(found, light)
                 if light == "room", !here.isEmpty, !found.contains(where: \.isSure) { flashes += 1 }
                 // As in the app: the best picture decides, and only what is worth it is shown.
@@ -318,7 +326,7 @@ case "shine":
     let lit = sample(name + ":flash"), room = Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), flash = Look(lit, isFlash: true, camera: camera, room: room, light: finder.light(in: lit, isFlash: true))
     for n in args[4...] {
         guard let id = kit.numbers.firstIndex(of: n) else { print("UNKNOWN", n); continue }
-        func shown(_ l: Look) -> [Finder.Find] { let all = finder.find(id, in: l), s = all.map { Place($0, in: SIMD2(1, 1)) }.worthShowing; return all.filter { f in s.contains { $0.middle == f.middle } } }
+        func shown(_ l: Look) -> [Finder.Find] { let all = finder.find(id, in: l, expected: expected(kit)), s = all.map { Place($0, in: SIMD2(1, 1)) }.worthShowing; return all.filter { f in s.contains { $0.middle == f.middle } } }
         func tell(_ found: [Finder.Find], _ light: String) {
             for f in found { print("LIGHT", n, light, f.certainty, String(format: "%.0f %.0f %.3f %.3f |", f.middle.x, f.middle.y, f.match, f.chance), f.outline.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " ")) }
         }

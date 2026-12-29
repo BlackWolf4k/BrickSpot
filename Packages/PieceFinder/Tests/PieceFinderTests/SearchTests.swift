@@ -98,6 +98,29 @@ import simd
         #expect(!rivals.contains { finder.parts[$0.part].id == 52 })
     }
 
+    /// A smaller plate would fit into a corner of a larger one that lies upside down.
+    @Test func largerOnesCountOnEverySide() throws {
+        let small = Toy.part(53, 2, 4, hasStuds: true, .darkGrey), large = Toy.part(54, 2, 6, hasStuds: true, .darkGrey), finder = Toy.finder([small, large])
+        let look = Look(Toy.photo([Toy.Piece(part: large, color: .darkGrey, at: .zero, degrees: 20, isUpsideDown: true)], Self.camera), isFlash: true, camera: Self.camera)
+        #expect(!finder.find(53, in: look).contains { $0.certainty == .sure } && finder.find(54, in: look).first?.certainty == .sure)
+    }
+
+    /// Two parts may look just the same. The one that nobody expects on the table is less likely to be what lies there.
+    @Test func expectedOnesComeFirst() {
+        let parts = [Toy.part(60, 2, 4, hasStuds: true, .darkGrey), Toy.part(61, 2, 4, hasStuds: true, .darkGrey)], finder = Toy.finder(parts)
+        let look = Look(Toy.photo([Toy.Piece(part: parts[0], color: .darkGrey, at: .zero, degrees: 20)], Self.camera), isFlash: true, camera: Self.camera)
+        func certainty(_ expected: Set<Int>?) -> Finder.Find.Certainty? { finder.find(60, in: look, expected: expected).first?.certainty }
+        #expect(certainty(nil) == .maybe && certainty([60, 61]) == .maybe && certainty([60]) == .sure)
+    }
+
+    /// Black plastic mirrors the room, and may look much lighter than it is for that. Still it is no grey plastic, and grey is no black.
+    @Test(arguments: [(0.02, true), (0.09, true), (0.15, true), (0.25, false)] as [(Float, Bool)]) func blackMirrorsTheRoom(level: Float, isBlack: Bool) throws {
+        let greys = [72: (SIMD3<Float>(100, 100, 100), false), 71: (SIMD3<Float>(150, 150, 150), false)], palette = greys.merging([0: (SIMD3(27, 42, 52), false)]) { a, _ in a }
+        let says = Plastic(colors: [0: 10, 72: 10, 71: 10], palette: palette, light: .room).evidence(in: TableLight()), kind = Plastic.index(SIMD3(repeating: level))
+        let black = try #require(says[0])[kind], grey = try max(#require(says[72])[kind], #require(says[71])[kind])
+        #expect(isBlack ? black > grey + 0.5 : grey > black + 0.5, "\(black), \(grey)")
+    }
+
     /// Room light has a say in what the flash shows.
     @Test func bothLightsCount() throws {
         let flash = Toy.photo(Self.pieces, Self.camera), there = Toy.pixel(Self.pieces[4], Self.camera)

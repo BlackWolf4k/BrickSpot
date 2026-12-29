@@ -128,7 +128,7 @@ final class AppModel {
     private func pageChanged() {
         point(at: nil)
         if let target, target.hit.page != reader?.page { look(for: nil) }
-        spotter.expect(reader?.needs ?? [])
+        spotter.expect(reader?.needs ?? [], openBags: reader?.openBags)
     }
 
     // MARK: Details

@@ -85,6 +85,8 @@ final class Reader {
 
     /// What the steps on the open page take; nothing until the pieces of the manual are known.
     var needs: [ManualIndex.Need]? { pointer?.index.needs(ofPage: page) }
+    /// Everything in the bags that these steps belong to, if the manual numbers its bags.
+    var openBags: Set<Int>? { pointer?.index.openBags(atPage: page) }
 
     /// "Steps 62–64", or the page number where nothing is built.
     func title(ofPage number: Int) -> String {

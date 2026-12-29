@@ -4,7 +4,7 @@ import Foundation
 /// Everything the app needs to know which part is under the pointer, on any page of a manual.
 public struct ManualIndex: Codable, Sendable {
     /// Raised whenever recognition changes, so old files are rebuilt instead of trusted.
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     /// One entry of the parts list at the back of the manual.
     public struct Element: Codable, Sendable, Hashable, Identifiable {
@@ -64,6 +64,8 @@ public struct ManualIndex: Codable, Sendable {
     /// Keyed by page number, starting at 1.
     public let pages: [Int: Page]
     public let stepCount: Int
+    /// The first step of every numbered bag of parts, in the order they are opened; empty if the manual does not show their numbers.
+    public let bags: [Int]
 }
 
 extension ManualIndex.Drawing {

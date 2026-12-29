@@ -59,10 +59,13 @@ public struct Plastic: Sendable {
         var tint: Float, noise: Float, strongNoise: Float, clearTint: Float = 0.165, clearNoise: Float
         /// Of the brightness on a surface facing up, and the shares of pixels that lie in shade or mirror the light, with how far that goes.
         var level: Float, shade: Float, deepest: Float, gloss: Float, brightest: Float
+        /// Shiny plastic mirrors a little of whatever is around it, of all colours the same amount, as a share of the light from the table. That
+        /// changes nothing about light plastic, but black may look half or twice as dark for it.
+        var mirrored: Float
         /// Mirrored light is white, so that the tint fades.
         var fading: Float
-        static let flash = Spread(tint: 0.04, noise: 0.004, strongNoise: 0.075, clearNoise: 0.03, level: 0.18, shade: 0.11, deepest: 1.65, gloss: 0.07, brightest: 2.8, fading: 0.25)
-        static let room = Spread(tint: 0.043, noise: 0.007, strongNoise: 0.094, clearNoise: 0.02, level: 0.12, shade: 0.39, deepest: 3, gloss: 0.12, brightest: 0.72, fading: 0)
+        static let flash = Spread(tint: 0.04, noise: 0.004, strongNoise: 0.075, clearNoise: 0.03, level: 0.18, shade: 0.11, deepest: 1.65, gloss: 0.07, brightest: 2.8, mirrored: 0.0002, fading: 0.25)
+        static let room = Spread(tint: 0.043, noise: 0.007, strongNoise: 0.094, clearNoise: 0.02, level: 0.12, shade: 0.39, deepest: 3, gloss: 0.12, brightest: 0.72, mirrored: 0.0045, fading: 0)
     }
 
     /// One colour, made ready to be compared with many pixels.
@@ -78,7 +81,8 @@ public struct Plastic: Sendable {
             let w = SIMD3(width(look.x), width(look.y), width(look.z))
             widths = 1 / w
             tint = 1 / pow(w.x * w.y * w.z, 2 / 3)
-            level = sqrt(s.level * s.level + guess * guess)
+            let most = max(0, v.max()), sway = TableScene.tone(pow(pow(most, 2.2) + s.mirrored, 1 / 2.2)) - TableScene.tone(most)
+            level = sqrt(s.level * s.level + guess * guess + sway * sway)
             even = (1 - s.shade - s.gloss) / (level * 2.5066)
             // What lies below clear plastic can make it almost black.
             deepest = s.deepest * (isClear ? 1.3 : 1)

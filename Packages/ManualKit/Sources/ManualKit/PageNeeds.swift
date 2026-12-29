@@ -16,4 +16,13 @@ extension ManualIndex {
         }
         return out
     }
+
+    /// Everything in the bags that are open while somebody builds the steps of a page. Nothing if it has no steps, or if the manual does not say
+    /// which bag they belong to.
+    public func openBags(atPage number: Int) -> Set<Int>? {
+        guard bags.count > 1, let page = pages[number] else { return nil }
+        func bag(_ step: Int) -> Int? { bags.lastIndex { $0 <= step } }
+        let open = Set((page.spots.compactMap(\.step) + page.drawings.map(\.step)).compactMap(bag))
+        return open.isEmpty ? nil : Set(pages.values.flatMap(\.spots).filter { $0.step.flatMap(bag).map(open.contains) == true }.map(\.element))
+    }
 }

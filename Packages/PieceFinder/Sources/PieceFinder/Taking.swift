@@ -1,3 +1,4 @@
+#if !RELEASE
 import simd
 
 /// A piece that has disappeared from where it was lit up. Whoever needs it takes it away; but somebody may also just have looked at it and put it
@@ -71,3 +72,4 @@ extension SearchScene {
         return abs(Contour.area(largest)) * Float(full) > max(area, Float(3 * full))
     }
 }
+#endif

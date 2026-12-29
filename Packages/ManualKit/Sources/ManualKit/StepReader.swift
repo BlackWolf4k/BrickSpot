@@ -25,6 +25,8 @@ struct StepReader: Sendable {
     /// Step of each labelled part, keyed by page then index into `Page.parts`.
     private(set) var stepOfPart: [Int: [Int]] = [:]
     private(set) var stepNumbers: [Int] = []
+    /// The first step of every numbered bag of parts, in the order they are opened; empty if the manual does not show their numbers.
+    private(set) var bags: [Int] = []
     /// Pages that show building steps; everything before and after is story, tips and advertising.
     private(set) var buildPages: ClosedRange<Int>?
     /// Places marked "1:1", where a picture repeats the model at life size to lay it on.
@@ -48,6 +50,11 @@ struct StepReader: Sendable {
             // Step numbers only ever count up, which weeds out stray big digits.
             var numbers: [(step: Int, rect: CGRect, column: Int)] = []
             for n in printed where n.step > (numbers.last?.step ?? current) && n.step <= (numbers.last?.step ?? current) + 4 { numbers.append(n) }
+
+            // The number of a bag is much larger, and its steps are printed below it, to the right of it or on the next page.
+            if let bag = page.tokens.first(where: { $0.integer == bags.count + 1 && $0.fontSize > numberSize * 1.5 }) {
+                bags.append(numbers.first { $0.rect.minX > bag.rect.maxX || $0.rect.maxY < bag.rect.minY }?.step ?? (numbers.last?.step ?? current) + 1)
+            }
 
             var assigned = [Int](repeating: current, count: page.parts.count)
             var tops: [CGFloat] = numbers.map { $0.rect.maxY + 6 }

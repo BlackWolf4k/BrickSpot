@@ -139,8 +139,8 @@ public final class Finder: Sendable {
     /// only matters where sides run askew.
     enum Turn { case along, askew }
 
-    /// The best other parts at the place of `s`, best first.
-    func rivals(of s: Sighting, _ turn: Turn, in look: Look) -> [Sighting] {
+    /// The best other parts at the place of `s`, best first. There is time for some guesses only, and those of `expected` parts come first.
+    func rivals(of s: Sighting, _ turn: Turn, in look: Look, expected: Set<Int>? = nil) -> [Sighting] {
         let part = parts[s.part], shape = part.shape!, f = s.fit, own = shape.poses[f.pose], scene = look.scene
         let q = f.placement.turn * own.turn.inverse, yaw = 2 * atan2(q.imag.z, q.real), angles = turn == .along ? (0..<4).map { yaw + Float($0) * .pi / 2 } : (0..<36).map { yaw + Float($0) * .pi / 18 }
         let at = scene.overhead(SIMD3(f.placement.at.x, f.placement.at.y, 0)) + scene.center, colors = colors(like: s, in: look)
@@ -156,12 +156,24 @@ public final class Finder: Sendable {
         }
         for c in Set(others.map { parts[$0.part].color }) { _ = evidence(c, in: look) }
         let least = (scene.scan(shape, colors: evidence(part.color, in: look).map, around: at, reach: 12, angles: [yaw], poses: [f.pose], limit: 1).first?.score ?? 0.5) - (turn == .along ? 0.08 : 0.14)
-        let guesses = Parallel.map(others.count) { i -> [(part: Int, guess: Guess)] in
+        let all = Parallel.map(others.count) { i -> [(part: Int, guess: Guess)] in
             let (k, poses) = others[i], shape = parts[k].shape!
-            // Longer ones may reach beyond it on either side.
-            let further = poses.map { abs(shape.poses[$0].size.x - own.size.x) }.max()!, reach = min(150, (further / 2 + 4) * SearchScene.density)
-            return scene.scan(shape, colors: evidence(parts[k].color, in: look).map, around: at, reach: reach, angles: angles, poses: poses, limit: 4).filter { $0.score > least }.map { (k, $0) }
-        }.flatMap { $0 }.sorted { $0.guess.score > $1.guess.score }.prefix(48)
+            func scan(_ poses: [Int], _ limit: Int) -> [Guess] {
+                // Longer ones may reach beyond it on either side.
+                guard let further = poses.map({ abs(shape.poses[$0].size.x - own.size.x) }).max() else { return [] }
+                return scene.scan(shape, colors: evidence(parts[k].color, in: look).map, around: at, reach: min(150, (further / 2 + 4) * SearchScene.density), angles: angles, poses: poses, limit: limit)
+            }
+            // The piece may only be a corner of something larger, which is therefore tried on every side that it can lie on: at first sight the
+            // wrong one often looks better. What has the same size is laid exactly over the piece below, on every side as well.
+            var larger: [Int] = [], rest: [Int] = []
+            for p in poses {
+                let d = shape.poses[p].size - own.size
+                if min(d.x, d.y) > -1.5, max(d.x, d.y) > 1.5 { larger.append(p) } else { rest.append(p) }
+            }
+            return (scan(rest, 4) + larger.flatMap { scan([$0], 2) }).filter { $0.score > least }.map { (k, $0) }
+        }
+        func rank(_ g: (part: Int, guess: Guess)) -> Float { g.guess.score + (expected?.contains(parts[g.part].id) == true ? 0.1 : 0) }
+        let guesses = all.flatMap { $0 }.sorted { rank($0) > rank($1) }.prefix(48)
         // Parts with the same outline differ in small things only. Where they end up must not be a matter of luck, so they are also laid exactly
         // over the piece. What is taller seems to lie further out.
         let isSquare = own.size.x - own.size.y < 1.5, high = scene.overhead.distance - own.top - f.rise
@@ -238,22 +250,28 @@ public final class Finder: Sendable {
     // MARK: Search
 
     /// The places where a part lies or may lie, best first. If `cells` of a `Glance` at the photo are given, only pieces that touch them matter.
+    /// If it is known which parts are `expected` on the table, others that look the same are less likely to be what lies at a place.
     /// It ends early when its task is cancelled; what it returns then means nothing.
-    public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil) -> [Find] {
+    public func find(_ id: Int, in look: Look, near cells: [Bool]? = nil, expected: Set<Int>? = nil) -> [Find] {
         guard let k = parts.firstIndex(where: { $0.id == id }) else { return [] }
         guard parts[k].shape != nil else { return parts[k].isFlexible ? cables(k, in: look) : [] }
         let quantity = parts[k].quantity, limit = sureChance(parts[k].color, look.source), least = min(limit, Rules.fair)
         // What hardly matches would not be shown, whatever else may lie there. But a little more is often to be gained by laying it over again.
         let all = Array(sightings(k, in: look, near: cells).prefix(quantity + 6).prefix { $0.score >= -2 })
+        @Sendable func weighed(_ s: Sighting) -> Sighting {
+            var out = confirmed(s, in: look)
+            if let expected, !expected.contains(parts[s.part].id) { out.score -= Self.unexpected }
+            return out
+        }
         // Most of the time goes into comparing each place with everything else that may lie there. A few at once keep all cores busy.
         var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = []
         for i in stride(from: 0, to: all.count, by: Self.atOnce) where !Task.isCancelled {
             out += Parallel.map(min(Self.atOnce, all.count - i)) { j in
                 let found = polished(all[i + j], in: look), s = confirmed(found, in: look)
                 guard Self.match(s.score) > least else { return nil }
-                var rivals = (rivals(of: found, .along, in: look) + larger(than: found, in: look)).map { confirmed($0, in: look) }
+                var rivals = (rivals(of: found, .along, in: look, expected: expected) + larger(than: found, in: look)).map(weighed)
                 guard Self.chance(s, Self.best(rivals)) > Rules.doubtful.alone else { return nil }
-                rivals = Self.best(rivals + self.rivals(of: found, .askew, in: look).map { confirmed($0, in: look) })
+                rivals = Self.best(rivals + self.rivals(of: found, .askew, in: look, expected: expected).map(weighed))
                 let chance = Self.chance(s, rivals)
                 return chance > Rules.doubtful.alone ? (s, chance, rivals) : nil
             }.compactMap { $0 }
@@ -264,6 +282,9 @@ public final class Finder: Sendable {
     }
 
     private static let atOnce = 4
+
+    /// A part that is not expected on the table is taken to be there ten times less often than its looks say.
+    private static let unexpected: Float = 2.3
 
     /// How closely the photo matches a part, whatever else may look the same.
     private static func match(_ score: Float) -> Float { 1 / (1 + exp(-score)) }

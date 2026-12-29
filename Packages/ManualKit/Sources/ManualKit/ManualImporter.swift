@@ -65,7 +65,7 @@ public enum ManualImporter {
         /// Everything that is known, except for the drawings of some pages.
         func index(without unread: Set<Int> = []) -> ManualIndex {
             let pages = Dictionary(uniqueKeysWithValues: Set(spots.keys).union(found.keys).map { ($0, ManualIndex.Page(spots: spots[$0] ?? [], drawings: unread.contains($0) ? [] : found[$0] ?? [])) })
-            return ManualIndex(version: ManualIndex.currentVersion, source: fingerprint, elements: elements, pages: pages, stepCount: stepCount)
+            return ManualIndex(version: ManualIndex.currentVersion, source: fingerprint, elements: elements, pages: pages, stepCount: stepCount, bags: structure.steps.bags)
         }
 
         let drawings = structure.drawings(source)
