@@ -9,9 +9,15 @@ public struct Look: Sendable {
     public let light: TableLight
     /// The colours of the same table in room light, if this look is with flash, and how that light falls.
     private let second: (kinds: Field<UInt16>, light: TableLight)?
+    /// The whole look at it in room light, in a box because a look cannot hold another one itself.
+    private let partner: Partner?
+    private final class Partner: Sendable { let look: Look; init(_ look: Look) { self.look = look } }
+    var inRoomLight: Look? { partner?.look }
     private let kept = Kept<Int, Evidence>(), speeches = Kept<Int, Speech>()
     /// Where clear parts were found in it, which matters for smaller ones as well.
     let clear = Kept<Int, [Sighting]>()
+    /// Outlines of the cables in it, by part.
+    let cables = Kept<Int, [[SIMD2<Float>]]>()
 
     /// A photo with flash shows shapes and colours most truly. `camera` says how it was held; see `Finder.survey`. A `room` look at the same table
     /// from the same place helps to tell colours apart: right below the camera, level faces mirror the flash, and everywhere two pictures say more
@@ -21,7 +27,9 @@ public struct Look: Sendable {
         scene = SearchScene(photo, camera: camera)
         source = isFlash ? .flash : .room
         self.light = light
-        if isFlash, let room, room.source == .room, room.scene.camera == camera, room.scene.width == scene.width, room.scene.height == scene.height { second = (room.scene.table.kinds, room.light) } else { second = nil }
+        if isFlash, let room, room.source == .room, room.scene.camera == camera, room.scene.width == scene.width, room.scene.height == scene.height {
+            second = (room.scene.table.kinds, room.light); partner = Partner(room)
+        } else { second = nil; partner = nil }
     }
 
     /// How far to each side of straight down the flash is mirrored, in radians.

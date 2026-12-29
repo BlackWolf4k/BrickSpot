@@ -117,7 +117,7 @@ extension Finder {
     /// Common, large and flat parts are the best to measure by.
     private var rulers: [Int] {
         parts.indices.filter { k in
-            guard let s = parts[k].shape, let p = s.poses.first else { return false }
+            guard let p = parts[k].shape?.poses.min(by: { $0.height < $1.height }) else { return false }
             return p.height < 2.5 && p.size.y > 7 && p.size.x > 22 && p.size.x < 52
         }.sorted { parts[$0].quantity > parts[$1].quantity }
     }

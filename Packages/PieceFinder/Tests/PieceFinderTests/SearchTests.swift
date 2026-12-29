@@ -9,15 +9,41 @@ import simd
         let plate = try #require(Shape(title: "Plate  2 x  4", mesh: Toy.mesh(2, 4, hasStuds: true)))
         #expect(plate.poses.count == 2)
         #expect(abs(plate.poses.reduce(0) { $0 + $1.chance } - 1) < 0.01)
-        #expect(plate.poses.allSatisfy { abs($0.size.x - 32) < 0.1 && abs($0.size.y - 16) < 0.1 && $0.chance > 0.25 })
+        #expect(plate.poses.allSatisfy { abs($0.size.x - 32) < 0.1 && abs($0.size.y - 16) < 0.1 && $0.chance > 0.1 })
+        // With its studs up it lies lower.
+        #expect(plate.poses[0].turn.act(SIMD3(0, 0, 1)).z > 0.99 && plate.poses[0].height < plate.poses[1].height)
         #expect(plate.kinds.count(where: { $0 == .stud }) == 8 * 32)
     }
 
     @Test func brickStandsAndLies() throws {
         let brick = try #require(Shape(title: "Brick  2 x  4", mesh: Toy.mesh(2, 4, height: 9.6, hasStuds: true)))
-        // Bottom, both long sides, and maybe the studs or the ends.
+        // On the studs, on the bottom, or rarely on a long side, where its centre of gravity is much higher. Both long sides look the same.
         #expect(brick.poses.count >= 3)
-        #expect(brick.poses.contains { abs($0.size.y - 11.3) < 0.1 } && brick.poses.contains { abs($0.size.y - 16) < 0.1 })
+        let side = try #require(brick.poses.first { abs($0.size.y - 11.3) < 0.1 && abs($0.size.x - 32) < 0.1 })
+        #expect(side.chance > 0.015 && side.chance < 0.1 && brick.poses[..<2].allSatisfy { abs($0.size.y - 16) < 0.1 && $0.chance > 0.2 })
+    }
+
+    /// Whether it lies on one side or on another that looks just the same makes no difference.
+    @Test func whatLooksTheSameCountsOnce() throws {
+        let brick = try #require(Shape(title: "Brick  1 x  1", mesh: Toy.mesh(1, 1, height: 9.6, hasStuds: true))), first = brick.poses[0]
+        // All four sides next to its stud together.
+        #expect(abs(first.size.x - 11.3) < 0.1 && abs(first.size.y - 8) < 0.1 && first.chance > 0.8)
+        #expect(brick.poses.count { abs($0.size.x - 11.3) < 0.1 } == 1 && abs(brick.poses.reduce(0) { $0 + $1.chance } - 1) < 0.03)
+    }
+
+    /// A thin plate now and then stays on its narrow side.
+    @Test func plateMayStandOnItsEdge() throws {
+        let plate = try #require(Shape(title: "Plate  1 x  4", mesh: Toy.mesh(1, 4, hasStuds: true))), edge = try #require(plate.poses.first { abs($0.size.y - 4.9) < 0.1 })
+        #expect(edge.chance < 0.1 && plate.poses[0].chance > 0.5 && !plate.poses.contains { $0.top > 20 })
+    }
+
+    /// With a stud below it, a brick lies level on that or leans on it.
+    @Test func brickLeansOnAStud() throws {
+        let brick = try #require(Shape(title: "Brick  1 x  2", mesh: Toy.mesh(1, 2, height: 9.6, hasStuds: true, hasSideStud: true)))
+        // How far the stud is from pointing straight up, in degrees.
+        let turns = brick.poses.map { acos(max(-1, min(1, $0.turn.act(SIMD3(1, 0, 0)).z))) * 180 / .pi }
+        #expect(turns[0] < 1, "\(turns)")
+        #expect(turns.contains { $0 > 179 } && turns.contains { $0 > 140 && $0 < 170 }, "\(turns)")
     }
 
     @Test func nothingIsNoShape() { #expect(Shape(title: "", mesh: Mesh()) == nil) }
@@ -58,6 +84,41 @@ import simd
     }
 
     @Test func allOfThemAreFound() { #expect(Self.finder.find(10, in: Self.look).count { $0.certainty == .sure } == 2) }
+
+    /// Where a smaller piece lies, a larger one cannot lie as well, even though the smaller one does not explain all of its outline.
+    @Test func smallerOnesCountAsRivals() throws {
+        let narrow = Toy.part(50, 1, 4, hasStuds: true, .darkGrey), wide = Toy.part(51, 2, 4, hasStuds: true, .darkGrey), tiny = Toy.part(52, 1, 1, hasStuds: true, .darkGrey), finder = Toy.finder([narrow, wide, tiny])
+        let look = Look(Toy.photo([Toy.Piece(part: narrow, color: .darkGrey, at: .zero, degrees: 20)], Self.camera), isFlash: true, camera: Self.camera), scene = look.scene
+        let k = try #require(finder.parts.firstIndex { $0.id == 51 }), shape = try #require(wide.shape), pose = try #require(shape.poses.firstIndex { $0.turn.act(SIMD3(0, 0, 1)).z > 0.99 })
+        // The larger one, laid over the smaller one by mistake.
+        let fit = try #require(scene.fit(shape, Guess(pose: pose, angle: 20 * .pi / 180, at: scene.overhead(.zero) + scene.center, score: 0), evidence: finder.evidence(wide.color, in: look)))
+        let s = Sighting(part: k, fit: fit, score: finder.score(fit, k, in: look)), rivals = finder.rivals(of: s, .along, in: look)
+        #expect(rivals.first.map { finder.parts[$0.part].id } == 50 && rivals[0].score > s.score + 3, "\(rivals.map { (finder.parts[$0.part].id, $0.score) }), \(s.score)")
+        // What covers little of it could just as well lie on top.
+        #expect(!rivals.contains { finder.parts[$0.part].id == 52 })
+    }
+
+    /// Room light has a say in what the flash shows.
+    @Test func bothLightsCount() throws {
+        let flash = Toy.photo(Self.pieces, Self.camera), there = Toy.pixel(Self.pieces[4], Self.camera)
+        func score(_ room: Photo?) throws -> Float {
+            let look = Look(flash, isFlash: true, camera: Self.camera, room: room.map { Look($0, isFlash: false, camera: Self.camera) })
+            return try #require(Self.finder.find(12, in: look).first { simd_distance($0.middle, there) < 4 }).score
+        }
+        let alone = try score(nil), agreed = try score(flash), denied = try score(Toy.photo([], Self.camera))
+        #expect(denied < alone && alone < agreed, "\(denied), \(alone), \(agreed)")
+    }
+
+    /// Two tiles lie side by side. The flash does not show where one ends, but room light does.
+    @Test func anEdgeInEitherLightIsAnEdge() throws {
+        let one = Toy.part(40, 4, 4, hasStuds: false, .darkGrey), half = Toy.part(41, 2, 4, hasStuds: false, .darkGrey), finder = Toy.finder([one, half]), shape = try #require(half.shape)
+        func look(_ pieces: [Toy.Piece], isFlash: Bool) -> Look { Look(Toy.photo(pieces, Self.camera), isFlash: isFlash, camera: Self.camera) }
+        let halves = [SIMD2<Float>(-8, 0), SIMD2(8, 0)].map { Toy.Piece(part: half, color: .darkGrey, at: $0, degrees: 0) }
+        let flash = look([Toy.Piece(part: one, color: .darkGrey, at: .zero, degrees: 0)], isFlash: true), room = look(halves, isFlash: false)
+        let pose = shape.poses.max { $0.turn.act(SIMD3(0, 0, 1)).z < $1.turn.act(SIMD3(0, 0, 1)).z }!, place = Placement(turn: pose.turn, at: SIMD3(-8, 0, pose.height)), view = try #require(PieceView(shape, place, flash.scene.overhead))
+        func goesOn(_ other: Look?) -> Float { flash.scene.traits(view, shape, place, finder.evidence(half.color, in: flash), table: finder.evidence(nil, in: flash), besides: other?.scene).values[52] }
+        #expect(goesOn(nil) > 0.8 && goesOn(room) < 0.3, "\(goesOn(nil)) and \(goesOn(room))")
+    }
 
     @Test func outlineGoesAroundThePiece() throws {
         let f = try #require(Self.finder.find(11, in: Self.look).first), line = f.outline

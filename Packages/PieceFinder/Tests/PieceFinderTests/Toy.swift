@@ -6,21 +6,23 @@ import simd
 
 /// Simple parts made up for the tests, and photos of them on a white table.
 enum Toy {
-    /// A solid plate, brick or tile that covers `x` by `y` studs; `height` in millimetres.
-    static func mesh(_ x: Int, _ y: Int, height: Float = 3.2, hasStuds: Bool) -> Mesh {
+    /// A solid plate, brick or tile that covers `x` by `y` studs; `height` in millimetres. There may be another stud in the middle of the side at
+    /// the end of the first axis.
+    static func mesh(_ x: Int, _ y: Int, height: Float = 3.2, hasStuds: Bool, hasSideStud: Bool = false) -> Mesh {
         var m = Mesh()
         func add(_ p: [SIMD3<Float>], _ role: Mesh.Role) {
             for k in 1..<(p.count - 1) { m.corners += [p[0], p[k], p[k + 1]]; m.colors.append(16); m.roles.append(role) }
         }
-        /// An upright prism over a ring of points that runs counterclockwise.
-        func prism(_ ring: [SIMD2<Float>], _ low: Float, _ high: Float, _ role: Mesh.Role, hasUprights: Bool) {
-            add(ring.map { SIMD3($0, high) }, role)
-            add(ring.reversed().map { SIMD3($0, low) }, role)
+        /// An upright prism over a ring of points that runs counterclockwise, laid down if `isLying` so that it points along the first axis.
+        func prism(_ ring: [SIMD2<Float>], _ low: Float, _ high: Float, _ role: Mesh.Role, hasUprights: Bool, isLying: Bool = false) {
+            func point(_ q: SIMD2<Float>, _ z: Float) -> SIMD3<Float> { isLying ? SIMD3(z, q.x, q.y) : SIMD3(q, z) }
+            add(ring.map { point($0, high) }, role)
+            add(ring.reversed().map { point($0, low) }, role)
             for (k, a) in ring.enumerated() {
                 let b = ring[(k + 1) % ring.count]
-                add([SIMD3(a, low), SIMD3(b, low), SIMD3(b, high), SIMD3(a, high)], role)
-                m.edges += [SIMD3(a, low), SIMD3(b, low), SIMD3(a, high), SIMD3(b, high)]
-                if hasUprights { m.edges += [SIMD3(a, low), SIMD3(a, high)] }
+                add([point(a, low), point(b, low), point(b, high), point(a, high)], role)
+                m.edges += [point(a, low), point(b, low), point(a, high), point(b, high)]
+                if hasUprights { m.edges += [point(a, low), point(a, high)] }
             }
         }
         let half = SIMD2(Float(x), Float(y)) * 4
@@ -31,6 +33,10 @@ enum Toy {
                 prism((0..<16).map { c + 2.4 * SIMD2(cos(Float($0) * .pi / 8), sin(Float($0) * .pi / 8)) }, height, height + 1.7, .stud, hasUprights: false)
                 m.studs.append((SIMD3(c, height), SIMD3(0, 0, 1)))
             } }
+        }
+        if hasSideStud {
+            prism((0..<16).map { SIMD2(0, height / 2) + 2.4 * SIMD2(cos(Float($0) * .pi / 8), sin(Float($0) * .pi / 8)) }, half.x, half.x + 1.7, .stud, hasUprights: false, isLying: true)
+            m.studs.append((SIMD3(half.x, 0, height / 2), SIMD3(1, 0, 0)))
         }
         return m
     }

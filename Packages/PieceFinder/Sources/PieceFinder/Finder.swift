@@ -81,9 +81,9 @@ public final class Finder: Sendable {
     }
 
     /// How much speaks for a part being where it was fitted: above zero it is more likely there than not.
-    func score(_ f: Fit, _ k: Int, in look: Look) -> Float {
+    func score(_ f: Fit, _ k: Int, in look: Look, besides other: SearchScene? = nil) -> Float {
         let part = parts[k], shape = part.shape!, w = Weights.learned(look.source, isClear: shape.isClear)
-        let t = look.scene.traits(f.view, shape, f.placement, evidence(part.color, in: look), table: evidence(nil, in: look)).values, size = max(20, t[..<15].reduce(0, +))
+        let t = look.scene.traits(f.view, shape, f.placement, evidence(part.color, in: look), table: evidence(nil, in: look), besides: other).values, size = max(20, t[..<15].reduce(0, +))
         // However well the shape fits, another colour is another part. Clear plastic, though, takes on some of what lies below it.
         let faces = t[Traits.faces], contrary = (t[38] + t[39] + t[44] + t[45]) / max(1, faces.reduce(0, +))
         guard contrary < (look.source == .flash ? 0.5 : 0.66) + (shape.isClear ? 0.15 : 0) else { return -9 }
@@ -144,10 +144,14 @@ public final class Finder: Sendable {
         let part = parts[s.part], shape = part.shape!, f = s.fit, own = shape.poses[f.pose], scene = look.scene
         let q = f.placement.turn * own.turn.inverse, yaw = 2 * atan2(q.imag.z, q.real), angles = turn == .along ? (0..<4).map { yaw + Float($0) * .pi / 2 } : (0..<36).map { yaw + Float($0) * .pi / 18 }
         let at = scene.overhead(SIMD3(f.placement.at.x, f.placement.at.y, 0)) + scene.center, colors = colors(like: s, in: look)
-        // Much smaller ones never explain the whole outline.
+        // Smaller ones do not explain the whole outline, but nothing else can be where they surely are. Only what covers little of it may lie on top.
         let others = parts.indices.compactMap { k -> (part: Int, poses: [Int])? in
             guard k != s.part, colors.contains(parts[k].color), let shape = parts[k].shape else { return nil }
-            let poses = shape.poses.indices.filter { shape.poses[$0].size.x > 0.6 * own.size.x && shape.poses[$0].size.y > 0.75 * own.size.y && (max(own.askew, shape.poses[$0].askew) < 0.15) == (turn == .along) }
+            let poses = shape.poses.indices.filter { i in
+                let size = shape.poses[i].size
+                guard size.x > 0.4 * own.size.x, size.y > 0.4 * own.size.y, size.x * size.y > 0.4 * own.size.x * own.size.y else { return false }
+                return (max(own.askew, shape.poses[i].askew) < 0.15) == (turn == .along)
+            }
             return poses.isEmpty ? nil : (k, poses)
         }
         for c in Set(others.map { parts[$0.part].color }) { _ = evidence(c, in: look) }
@@ -245,16 +249,16 @@ public final class Finder: Sendable {
         var out: [(sighting: Sighting, chance: Float, rivals: [Sighting])] = []
         for i in stride(from: 0, to: all.count, by: Self.atOnce) where !Task.isCancelled {
             out += Parallel.map(min(Self.atOnce, all.count - i)) { j in
-                let s = polished(all[i + j], in: look)
+                let found = polished(all[i + j], in: look), s = confirmed(found, in: look)
                 guard Self.match(s.score) > least else { return nil }
-                var rivals = rivals(of: s, .along, in: look) + larger(than: s, in: look)
-                guard Self.chance(s, rivals) > Rules.doubtful.alone else { return nil }
-                rivals = (rivals + self.rivals(of: s, .askew, in: look)).sorted { $0.score > $1.score }
+                var rivals = (rivals(of: found, .along, in: look) + larger(than: found, in: look)).map { confirmed($0, in: look) }
+                guard Self.chance(s, Self.best(rivals)) > Rules.doubtful.alone else { return nil }
+                rivals = Self.best(rivals + self.rivals(of: found, .askew, in: look).map { confirmed($0, in: look) })
                 let chance = Self.chance(s, rivals)
                 return chance > Rules.doubtful.alone ? (s, chance, rivals) : nil
             }.compactMap { $0 }
         }
-        return out.sorted { $0.chance > $1.chance }.prefix(quantity + 2).enumerated().map { i, o in
+        return out.filter { !isOnCable($0.sighting, in: look) }.sorted { $0.chance > $1.chance }.prefix(quantity + 2).enumerated().map { i, o in
             find(o.sighting, id: i, o.chance > limit ? .sure : .maybe, o.rivals.prefix(4).filter { $0.score > o.sighting.score - 0.8 }.map { parts[$0.part].id }, in: look, chance: o.chance)
         }
     }
@@ -263,6 +267,22 @@ public final class Finder: Sendable {
 
     /// How closely the photo matches a part, whatever else may look the same.
     private static func match(_ score: Float) -> Float { 1 / (1 + exp(-score)) }
+
+    /// How much room light has to say about what the flash shows, and what it says about a piece that it shows neither well nor badly.
+    private static let second: (share: Float, usual: Float) = (0.4, -1)
+
+    /// Rates a place in a photo with flash once more, by what it looks like in both lights. The flash shows edges more clearly, but what only
+    /// looks like an edge is a shadow in one of the pictures or a glare in the other, and hardly ever at the same place in both.
+    private func confirmed(_ s: Sighting, in look: Look) -> Sighting {
+        guard let room = look.inRoomLight, s.score > -8 else { return s }
+        var out = s
+        let other = score(s.fit, s.part, in: room, besides: look.scene)
+        out.score = score(s.fit, s.part, in: look, besides: room.scene) + Self.second.share * (max(-4, min(8, other)) - Self.second.usual)
+        return out
+    }
+
+    /// What speaks most for each part, best first. A part that fits in several ways is still one part.
+    private static func best(_ all: [Sighting]) -> [Sighting] { Dictionary(grouping: all, by: \.part).values.map { $0.max { $0.score < $1.score }! }.sorted { $0.score > $1.score } }
 
     /// How likely it is that this part lies there, and neither another one nor none at all. The scores were learned for just that.
     private static func chance(_ s: Sighting, _ rivals: [Sighting]) -> Float { let e = exp(s.score); return e / (1 + e + rivals.reduce(0) { $0 + exp($1.score) }) }
@@ -289,6 +309,17 @@ public final class Finder: Sendable {
         }
     }
 
+    /// Whether a cable lies there already. Its end may well be taken for an axle, which is a little thicker, so the rim does not count.
+    private func isOnCable(_ s: Sighting, in look: Look) -> Bool {
+        let cables = parts.indices.filter { parts[$0].isFlexible }.flatMap { k in look.cables[k, { self.cables(k, in: look).map(\.outline) }] }
+        let v = s.fit.view, scene = look.scene, rim = [SIMD2<Float>(6, 0), SIMD2(-6, 0), SIMD2(0, 6), SIMD2(0, -6)]
+        let points = cables.isEmpty ? [] : stride(from: 0, to: v.width * v.height, by: 5).compactMap { k -> SIMD2<Float>? in
+            let q = SIMD2(Float(k % v.width), Float(k / v.width)) + 0.5 + v.corner
+            return rim.allSatisfy { v.covers(q + $0) } ? scene.photoPoint(q + scene.center) : nil
+        }
+        return cables.contains { line in points.count { Contour.contains(line, $0) } > points.count / 2 }
+    }
+
     private func find(_ s: Sighting, id: Int, _ certainty: Find.Certainty, _ rivals: [Int], in look: Look, chance: Float = 1) -> Find {
         let v = s.fit.view, scene = look.scene
         let line = Contour.around({ v.triangles[$1 * v.width + $0] >= 0 }, width: v.width, height: v.height).first.map { Contour.smooth($0) } ?? []
@@ -310,10 +341,20 @@ extension PieceView {
         return x >= 0 && y >= 0 && x < width && y < height && triangles[y * width + x] >= 0
     }
 
+    /// Whether another view covers the same place and has the same lines, as far as the pixels allow.
+    func isSame(as o: PieceView) -> Bool {
+        guard abs(width - o.width) <= 1, abs(height - o.height) <= 1, simd_reduce_max(simd_abs(corner - o.corner)) <= 1 else { return false }
+        func misses(_ a: PieceView, _ b: PieceView) -> Bool {
+            let lines = (a.outline + a.inner).filter { $0.strength > 0.3 }
+            return lines.count { !b.hasLine(near: $0.at, reach: 1) } > lines.count / 25
+        }
+        return overlap(o) > 0.92 && !misses(self, o) && !misses(o, self)
+    }
+
     /// Whether the piece has a line within three pixels of a place, counted from below the camera.
-    func hasLine(near q: SIMD2<Float>) -> Bool {
+    func hasLine(near q: SIMD2<Float>, reach r: Int = 3) -> Bool {
         let x = Int(q.x - corner.x), y = Int(q.y - corner.y)
-        for b in y - 3...y + 3 where b >= 0 && b < height { for a in x - 3...x + 3 where a >= 0 && a < width && marks[b * width + a] != 0 { return true } }
+        for b in y - r...y + r where b >= 0 && b < height { for a in x - r...x + r where a >= 0 && a < width && marks[b * width + a] != 0 { return true } }
         return false
     }
 }

@@ -88,6 +88,9 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         let (numbers, finder) = try #require(Self.kit), (_, flash, _) = try pictures("07"), id = try #require(finder.parts.first { $0.shape == nil && $0.isKnown }?.id)
         let look = Look(flash, isFlash: true, camera: Self.camera(flash, "07"))
         #expect(finder.find(id, in: look).count == 1, "\(numbers[id])")
+        // From above, its end looks like an axle.
+        let axle = try #require(numbers.firstIndex(of: "6130007"))
+        #expect(finder.find(axle, in: look).isEmpty)
     }
 
     /// The app looks for several parts at once, and measures the light and the camera meanwhile. All of it shares the graphics processor.

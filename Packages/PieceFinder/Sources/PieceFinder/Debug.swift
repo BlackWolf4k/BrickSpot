@@ -63,6 +63,22 @@ extension Debug {
         print(String(format: "  one thread, %d ways to lie at 36 angles: drawing %.0f ms, scanning %.0f ms, fitting %.0f ms", count, patterns, scans - patterns, fits))
     }
 
+    /// What each clue adds to the score of some parts at a place.
+    public static func reasons(_ finder: Finder, _ look: Look, _ ids: [(id: Int, number: String)], at pixel: SIMD2<Float>) {
+        let scene = look.scene, at = scene.turnedPoint(pixel)
+        var isFirst = true
+        for (id, number) in ids {
+            guard let k = finder.parts.firstIndex(where: { $0.id == id }), let shape = finder.parts[k].shape else { continue }
+            let evidence = finder.evidence(finder.parts[k].color, in: look)
+            let here = scene.scan(shape, colors: evidence.map, around: at, reach: 40, angles: (0..<72).map { Float($0) * .pi / 36 }, poses: Array(shape.poses.indices), limit: 24)
+            let all = here.compactMap { g in scene.fit(shape, g, evidence: evidence) }.filter { simd_distance($0.view.middle + scene.center, at) < 9 * SearchScene.density }.map { finder.polished(Sighting(part: k, fit: $0, score: finder.score($0, k, in: look)), in: look) }
+            guard let s = all.max(by: { $0.score < $1.score }) else { print("  \(number) no fit"); continue }
+            let r = finder.reasons(s.fit, k, in: look)
+            if isFirst { print("  " + "".padding(toLength: 30, withPad: " ", startingAt: 0) + "score pose share" + r.map { String(repeating: " ", count: max(1, 12 - $0.name.count)) + $0.name }.joined()); isFirst = false }
+            print("  " + "\(number) \(shape.title)".padding(toLength: 30, withPad: " ", startingAt: 0) + String(format: "%5.2f  %d   %.2f", s.score, s.fit.pose, s.fit.marks.share) + r.map { r in let v = r.most == r.points || r.most == 0 ? String(format: "%.2f", r.points) : String(format: "%.2f/%.2f", r.points, r.most); return String(repeating: " ", count: max(1, 12 - v.count)) + v }.joined())
+        }
+    }
+
     /// Why a part known to lie at a place is not found there: how well its best guesses there match, compared with the guesses all over the table.
     public static func why(_ finder: Finder, _ look: Look, _ id: Int, _ number: String, at pixel: SIMD2<Float>) {
         guard let k = finder.parts.firstIndex(where: { $0.id == id }), let shape = finder.parts[k].shape else { return }
@@ -190,5 +206,22 @@ extension Finder {
     public func areas(in photo: Photo, isFlash: Bool) -> [(size: Int, color: SIMD3<Float>, best: Int)] {
         let l = light(in: photo, isFlash: isFlash), s = plastics[isFlash ? .flash : .room]!.swatches(in: l)
         return ColorAreas(photo).areas.map { a in (Int(a.size), SIMD3(exp2(a.tone.x), exp2(a.tone.y), exp2(a.tone.z)) - 0.08, s.max { $0.swatch.chance(a.tone) < $1.swatch.chance(a.tone) }?.color ?? -1) }
+    }
+}
+
+extension Finder {
+    /// What each kind of clue adds to a score, and the most it could add.
+    func reasons(_ f: Fit, _ k: Int, in look: Look) -> [(name: String, points: Float, most: Float)] {
+        let part = parts[k], shape = part.shape!, w = Weights.learned(look.source, isClear: shape.isClear)
+        let t = look.scene.traits(f.view, shape, f.placement, evidence(part.color, in: look), table: evidence(nil, in: look)).values, size = max(20, t[..<15].reduce(0, +)), scale = pow(60 / size, 0.25)
+        func group(_ name: String, _ r: Range<Int>) -> (name: String, points: Float, most: Float) {
+            (name, scale * r.reduce(0) { $0 + t[$1] * ($1 < w.traits.count ? w.traits[$1] : 0) }, scale * r.reduce(0) { $0 + t[$1] } * r.map { $0 < w.traits.count ? w.traits[$0] : 0 }.max()!)
+        }
+        let lean = simd_length(f.tilt) * 180 / .pi, leans: Float = lean > 0.05 || abs(f.rise) > 0.05 ? 1 : 0
+        let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].chance)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
+        var out = [group("rim/table", 0..<5), group("rim/same", 5..<10), group("rim/other", 10..<15), group("faint", 15..<20), group("strong", 20..<25), group("studs", 25..<30), group("dents", 30..<35), group("stray", 35..<38), group("level", 38..<44), group("sides", 44..<50), group("bare", 50..<52), group("missing", 52..<54)]
+        out.append(("lean", zip(w.extra[..<3], more[..<3]).reduce(0) { $0 + $1.0 * $1.1 }, 0))
+        for (i, n) in [(3, "pose"), (4, "number"), (5, "size"), (6, "constant")] { out.append((n, w.extra[i] * more[i], i == 3 ? 0 : w.extra[i] * more[i])) }
+        return out
     }
 }

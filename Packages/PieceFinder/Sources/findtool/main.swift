@@ -39,6 +39,8 @@ let usage = """
           the tables on which it is known what lies where, or everything there that speaks for and against what the search finds, for `Tools/learn.py`
       why <sample> <element,x,y>…
           how well a part fits where it is known to lie
+      reasons <sample> <x,y,element[,element…]>…
+          what speaks for and against each of them there, and what it could get at most
       lay <sample> <element,x,y>…
           its outline there
       everything <sample>
@@ -432,7 +434,7 @@ case "lessons":
             }
         }
     }
-case "places", "why", "lay", "pace", "locate", "whatis", "survey":
+case "places", "why", "lay", "pace", "locate", "whatis", "survey", "reasons":
     // locate <sample> <element>…, whatis <sample> <x,y>…, survey <sample>…; see `sample`.
     // CAMERA="<distance> <up x> <up y>" when it is known already.
     let kit = Kit(library), finder = kit.finder, values = (ProcessInfo.processInfo.environment["CAMERA"] ?? "").split(separator: " ").compactMap { Float($0) }
@@ -463,6 +465,13 @@ case "places", "why", "lay", "pace", "locate", "whatis", "survey":
             if w.count == 3, let id = kit.numbers.firstIndex(of: w[0]), let f = finder.find(id, at: SIMD2(Float(w[1])!, Float(w[2])!), in: look) {
                 print("PIECE", Int(f.middle.x), Int(f.middle.y), "|", "\(w[0]) \(String(format: "%.1f", f.score))", "|", f.outline.map { "\(Int($0.x.rounded())),\(Int($0.y.rounded()))" }.joined(separator: " "))
             }
+            continue
+        }
+        if args[2] == "reasons" {
+            let w = n.split(separator: ",").map(String.init)
+            guard w.count > 2, let x = Float(w[0]), let y = Float(w[1]) else { print(usage); exit(1) }
+            print("\(args[3].suffix(5)) at \(w[0]),\(w[1])")
+            Debug.reasons(finder, look, w[2...].compactMap { e in kit.numbers.firstIndex(of: e).map { ($0, e) } }, at: SIMD2(x, y))
             continue
         }
         if args[2] == "why" {

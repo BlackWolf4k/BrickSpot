@@ -17,8 +17,8 @@ struct Traits: Sendable {
 }
 
 extension SearchScene {
-    /// `up` is the share of each face that looks at the camera.
-    func traits(_ v: PieceView, _ shape: Shape, _ placement: Placement, _ evidence: Evidence, table ground: Evidence) -> Traits {
+    /// An `other` picture of the same table from the same place may show an edge where this one does not. Then the surface does not go on there.
+    func traits(_ v: PieceView, _ shape: Shape, _ placement: Placement, _ evidence: Evidence, table ground: Evidence, besides other: SearchScene? = nil) -> Traits {
         var t = Traits()
         let millimetre = 1 / overhead.scale, w = v.width, h = v.height
         // Pieces that may look like the table themselves are not judged by it.
@@ -36,7 +36,7 @@ extension SearchScene {
             let length = millimetre * p.length, i = q - p.normal * 4, isEmpty = isUnlikeTable && isBare(o) && isBare(i)
             t.values[side * 5 + Traits.step(c)] += length
             if isEmpty { t.values[51] += length }
-            let goesOn = side == 1 && c < 0.3 && i.x >= 0 && i.y >= 0 && Int(i.x) < width && Int(i.y) < height && evidence[Int(i.y) * width + Int(i.x)] > 0
+            let goesOn = side == 1 && c < 0.3 && (other?.line(near: q, p.normal, reach: 2).clarity ?? 0) < 0.3 && i.x >= 0 && i.y >= 0 && Int(i.x) < width && Int(i.y) < height && evidence[Int(i.y) * width + Int(i.x)] > 0
             sides[Int((atan2(p.normal.y, p.normal.x) / (2 * .pi) + 1) * 24) % 24] += SIMD3(length, goesOn ? length : 0, isEmpty ? length : 0)
         }
         for k in 0..<24 {
