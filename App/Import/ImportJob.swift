@@ -1,3 +1,4 @@
+#if !RELEASE
 import CoreGraphics
 import ManualKit
 import SwiftUI
@@ -77,3 +78,4 @@ final class ImportJob {
         }
     }
 }
+#endif

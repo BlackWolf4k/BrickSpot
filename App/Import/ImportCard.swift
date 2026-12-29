@@ -1,3 +1,4 @@
+#if !RELEASE
 import ManualKit
 import SwiftUI
 
@@ -54,3 +55,4 @@ struct ImportCard: View {
         return CGSize(width: w * fit * share, height: h * fit * share)
     }
 }
+#endif

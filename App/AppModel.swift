@@ -5,14 +5,18 @@ import SwiftUI
 @Observable
 final class AppModel {
     private(set) var reader: Reader?
+    #if RELEASE
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    #else
     private(set) var job: ImportJob?
+    #endif
     private(set) var problem: String?
     /// The piece that was picked in the manual, which stays lit up on the table.
     private(set) var target: PieceTarget?
     /// The piece that the pointer rests on, which is lit up for that long; all that it may be if the manual does not tell for sure.
     private(set) var pointed: [PieceTarget] = []
     let spotter = Spotter()
-    #if os(macOS)
+    #if os(macOS) && !RELEASE
     /// For an iPad's browser.
     let share = WebShare()
     #endif
@@ -26,8 +30,15 @@ final class AppModel {
 
     private static let lastManual = "LastManual"
 
+    #if RELEASE
+    /// Nothing is remembered: the window asks for a manual, and macOS whether the app may use the camera.
+    func start() async {
+        isStarting = false
+        await spotter.camera.prepare()
+    }
+    #else
     /// Picks up where the user left off, or the manual that lies in the `Manuals` folder.
-    func openLastManual() async {
+    func start() async {
         let known = [Settings.argument("manual"), Settings.value(Self.lastManual)].compactMap { $0.map(ProjectFolder.file) }
         let url = await Self.manual(known: known)
         isStarting = false
@@ -36,6 +47,7 @@ final class AppModel {
         share.open(for: self)
         #endif
     }
+    #endif
 
     /// Opens a manual that the user has chosen somewhere.
     func bring(_ file: URL) {
@@ -52,8 +64,12 @@ final class AppModel {
             problem = "“\(url.lastPathComponent)” could not be opened. Choose a building manual in PDF format."
             return
         }
+        #if RELEASE
+        reading?.cancel()
+        #else
         job?.cancel()
         job = nil
+        #endif
         look(for: nil)
         problem = nil
         let reader = Reader(url: url, pages: pages)
@@ -61,12 +77,17 @@ final class AppModel {
         self.reader = reader
         pageChanged()
         Settings.set(url.path, for: Self.lastManual)
+        #if RELEASE
+        reading = Task { await read(for: reader) }
+        #else
         // Pages can be read right away; the pieces follow as soon as the index is loaded or made.
         Task {
             if let index = await Self.savedIndex(for: url) { use(index, in: reader) } else if self.reader === reader { startImport(of: reader) }
         }
+        #endif
     }
 
+    #if !RELEASE
     func importAgain() {
         if let reader, job == nil { startImport(of: reader) }
     }
@@ -75,6 +96,7 @@ final class AppModel {
         job?.cancel()
         job = nil
     }
+    #endif
 
     func dismissProblem() { problem = nil }
 
@@ -116,6 +138,34 @@ final class AppModel {
         reader.use(index)
     }
 
+    #if RELEASE
+    /// Reads a manual that is already in use: what the steps need is known after a few seconds, and the drawings follow page by page. As nothing is
+    /// saved, this happens whenever a manual is opened.
+    private func read(for reader: Reader) async {
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Reading a manual")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        let (stages, sink) = AsyncThrowingStream.makeStream(of: ManualImporter.Reading.self, bufferingPolicy: .bufferingNewest(1)), url = reader.url
+        // The search on the table comes first.
+        let work = Task.detached(priority: .utility) {
+            do {
+                try ManualImporter.read(url, library: ProjectFolder.library(), early: { sink.yield($0) })
+                sink.finish()
+            } catch { sink.finish(throwing: error) }
+        }
+        sink.onTermination = { _ in work.cancel() }
+        do {
+            for try await stage in stages {
+                guard self.reader === reader else { return }
+                let isFirst = reader.pointer == nil
+                if isFirst { use(stage.index, in: reader) }
+                reader.add(stage)
+                // Nothing is built on the cover: go where there are bricks to look for, unless somebody is leafing through already.
+                if isFirst, reader.page == 1 { reader.goToFirstStep() }
+            }
+        } catch is CancellationError {
+        } catch { if self.reader === reader { problem = error.localizedDescription } }
+    }
+    #else
     private func startImport(of reader: Reader) {
         let job = ImportJob(url: reader.url)
         withAnimation(.snappy) { self.job = job }
@@ -144,6 +194,7 @@ final class AppModel {
         }
         return nil
     }
+    #endif
 }
 
 /// The piece the camera has to find.

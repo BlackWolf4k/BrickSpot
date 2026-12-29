@@ -1,3 +1,4 @@
+#if os(macOS) && !RELEASE
 import AVFoundation
 import UniformTypeIdentifiers
 
@@ -92,3 +93,4 @@ nonisolated final class Film: NSObject, AVAssetWriterDelegate, @unchecked Sendab
         return new
     }
 }
+#endif

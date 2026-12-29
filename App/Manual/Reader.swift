@@ -16,6 +16,8 @@ final class Reader {
     let url: URL
     let pages: PageStore
     private(set) var pointer: PiecePointer?
+    /// Pages whose drawings are still to be read, while the manual is in use already.
+    private(set) var unread: Set<Int> = []
     /// Number of the open page, starting at 1.
     private(set) var page = 1
     /// Requests for the canvas, which owns the exact zoom and position.
@@ -54,6 +56,14 @@ final class Reader {
         onPage()
     }
 
+    #if RELEASE
+    /// The drawings of more pages have been read. Everything else stays as it is.
+    func add(_ stage: ManualImporter.Reading) {
+        pointer = PiecePointer(index: stage.index)
+        unread = stage.unread
+    }
+    #endif
+
     // MARK: Pages
 
     func turn(by n: Int) { show(page: page + n) }
@@ -70,7 +80,7 @@ final class Reader {
     func goToFirstStep() { if let p = firstBuildPage { show(page: p) } }
     func goToPartsList() { if let p = partsListPage { show(page: p) } }
 
-    var firstBuildPage: Int? { pointer?.index.pages.filter { !$0.value.drawings.isEmpty }.keys.min() }
+    var firstBuildPage: Int? { pointer.flatMap { unread.union($0.index.pages.filter { !$0.value.drawings.isEmpty }.keys).min() } }
     var partsListPage: Int? { pointer?.index.pages.filter { $0.value.spots.contains { $0.step == nil } }.keys.min() }
 
     /// What the steps on the open page take; nothing until the pieces of the manual are known.
@@ -78,7 +88,7 @@ final class Reader {
 
     /// "Steps 62–64", or the page number where nothing is built.
     func title(ofPage number: Int) -> String {
-        let steps = pointer?.index.pages[number]?.drawings.map(\.step) ?? []
+        let page = pointer?.index.pages[number], steps = unread.contains(number) ? page?.spots.compactMap(\.step) ?? [] : page?.drawings.map(\.step) ?? []
         guard let low = steps.min(), let high = steps.max(), low > 0 else { return "Page \(number)" }
         return low == high ? "Step \(low)" : "Steps \(low)–\(high)"
     }

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Depot",
-    platforms: [.macOS(.v15), .iOS(.v18)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "Depot", targets: ["Depot"]),
         .executable(name: "depottool", targets: ["depottool"]),

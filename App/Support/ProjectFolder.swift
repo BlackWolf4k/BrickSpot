@@ -1,21 +1,26 @@
 import BrickParts
 import Foundation
 
-/// What may lie in the project next to the app: manuals, camera samples, the place of the storage. The app runs without all of it, on any Mac. An
-/// iPad has no such folder: there, the app keeps these things in the folder of its own that Files shows.
+/// What may lie in the project next to the app: manuals, camera samples, the place of the storage. The app runs without all of it, on any Mac, and the
+/// Release does not even look for it. An iPad has no such folder: there, the app keeps these things in the folder of its own that Files shows.
 nonisolated enum ProjectFolder {
     #if os(macOS)
     /// Whatever has this name next to the app. What is certainly not there is left out: the app may lie in a folder that macOS guards, such as
     /// Downloads, and nobody should be asked about that for nothing.
     static func places(_ name: String) -> [URL] {
-        var folders = [Bundle.main.bundleURL.deletingLastPathComponent()]
+        #if RELEASE && !DEBUG
+        return []
+        #else
+        var folders = [Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL]
         #if DEBUG
         // Xcode builds into a folder far away from the project.
-        folders.append(URL(filePath: #filePath).appending(path: "../../.."))
+        let project = URL(filePath: #filePath).appending(path: "../../..").standardizedFileURL
+        if project.path != folders[0].path { folders.append(project) }
         #endif
-        return folders.map { $0.appending(path: name).standardizedFileURL }.filter { place in
+        return folders.map { $0.appending(path: name) }.filter { place in
             do { return try place.checkResourceIsReachable() } catch { return (error as? CocoaError)?.code != .fileReadNoSuchFile }
         }
+        #endif
     }
 
     /// A file that was open before.

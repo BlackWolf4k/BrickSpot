@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && !RELEASE
 import AppKit
 import BrickParts
 import ImageIO

@@ -47,10 +47,22 @@ final class CameraLink {
     /// The camera that is open has been unplugged or has walked away.
     var isGone: Bool { opened.map { id in !sources.all.contains { $0.id == id } } ?? false }
 
+    #if RELEASE
+    /// Settles whether the app may use cameras, and starts looking for them, so that one is there by the time a manual is open.
+    func prepare() async {
+        _ = await AVCaptureDevice.requestAccess(for: .video)
+        sources.open()
+    }
+    #endif
+
     /// Makes sure that the chosen camera is running; otherwise `state` says what is in the way.
     func connect() async -> (any TableFeed)? {
         guard !Task.isCancelled else { return nil }
         sources.open()
+        #if RELEASE
+        for _ in 0..<30 where !sources.isDecided && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled else { return nil }
+        #endif
         guard sources.isDecided else { state = .choosing; return nil }
         if feed == nil { state = .waking }
         // An iPhone only shows up a moment after the first look for cameras.
@@ -59,7 +71,7 @@ final class CameraLink {
         guard let source = sources.chosen else { state = .missing; return nil }
         if opened != source.id || feed == nil {
             close()
-            if source.kind == .samples { feed = SampleFeed() } else {
+            if source.id == CameraSource.samples.id { feed = SampleFeed() } else {
                 guard await AVCaptureDevice.requestAccess(for: .video) else { state = .refused; return nil }
                 guard !Task.isCancelled else { return nil }
                 feed = sources.device(for: source).flatMap { try? LiveCamera(device: $0, capture: capture) }

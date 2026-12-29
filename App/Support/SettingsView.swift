@@ -1,21 +1,22 @@
 import AVFoundation
+#if os(macOS) && !RELEASE
 import Depot
+#endif
 import SwiftUI
 
-/// The settings that ⌘, opens: how the camera works, whether an iPad may be used too, and whether the user helps the search to get better.
+/// The settings that ⌘, opens: how the camera works, whether an iPad may be used too, and whether the user helps the search to get better. In the
+/// Release, there is only the camera.
 struct SettingsView: View {
     @Bindable var spotter: Spotter
-    #if os(macOS)
+    #if os(macOS) && !RELEASE
     let share: WebShare
     #endif
 
     var body: some View {
         Form {
             CameraSettings(spotter: spotter)
-            #if os(macOS)
+            #if os(macOS) && !RELEASE
             ShareSettings(share: share)
-            #endif
-            #if !WITHOUT_STORAGE
             if Storage.isThere {
                 Section {
                     Toggle(isOn: $spotter.isCalibrating) {
@@ -51,6 +52,11 @@ private struct CameraSettings: View {
     /// Below this, small bricks are too few pixels wide.
     private static let smallest = 1200
     private static let rates: [Double] = [15, 24, 30, 60]
+    #if RELEASE
+    private static let withoutCamera = "Look through a camera to choose what it should do.", end = " Your choice counts until you quit BrickSpot."
+    #else
+    private static let withoutCamera = "Look through a camera to choose what it should do. The recorded samples always stay as they are.", end = ""
+    #endif
 
     var body: some View {
         let device = spotter.camera.device, wanted = spotter.capture, all = device?.pictureSizes ?? [], large = all.filter { $0.width >= Self.smallest }, sizes = large.isEmpty ? all : large
@@ -64,14 +70,13 @@ private struct CameraSettings: View {
                 ForEach(rates.contains(wanted.framesPerSecond) ? rates : [wanted.framesPerSecond] + rates, id: \.self) { Text("\(Int($0)) per second").tag($0) }
             }
         } header: { Text("Camera") } footer: {
-            Text(device == nil ? "Look through a camera to choose what it should do. The recorded samples always stay as they are."
-                 : "A larger picture tells small bricks apart better. With more frames, changes on the table are noticed sooner, but there is more to do for this \(ThisApp.device).")
+            Text(device == nil ? Self.withoutCamera : "A larger picture tells small bricks apart better. With more frames, changes on the table are noticed sooner, but there is more to do for this \(ThisApp.device)." + Self.end)
         }
         .disabled(device == nil)
     }
 }
 
-#if !WITHOUT_STORAGE
+#if os(macOS) && !RELEASE
 /// Where the reports go, and how much room is left there.
 private struct StorageNote: View {
     @State private var state: Depot.State?

@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && !RELEASE
 import CoreImage
 import CoreVideo
 import ImageIO

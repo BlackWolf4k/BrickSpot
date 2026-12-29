@@ -12,9 +12,11 @@ struct BrickSpotApp: App {
     #endif
 
     #if os(macOS)
+    static let window = "manual"
+
     var body: some Scene {
-        Window("Manual", id: "manual") {
-            #if DEBUG
+        Window("Manual", id: Self.window) {
+            #if DEBUG && !RELEASE
             if Recorder.isWanted { RecorderView() } else { window }
             #else
             window
@@ -23,7 +25,14 @@ struct BrickSpotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 660)
         .commands { ManualCommands(model: model) }
+        #if RELEASE
+        .restorationBehavior(.disabled)
+        #endif
+        #if RELEASE
+        SwiftUI.Settings { SettingsView(spotter: model.spotter) }.restorationBehavior(.disabled)
+        #else
         SwiftUI.Settings { SettingsView(spotter: model.spotter, share: model.share) }
+        #endif
     }
     #else
     var body: some Scene {
@@ -38,7 +47,7 @@ extension BrickSpotApp {
             .environment(model)
             #if os(macOS)
             .frame(minWidth: 760, minHeight: 380)
-            .onAppear { goodbye.onQuit = { model.spotter.stop() } }
+            .onAppear { goodbye.onQuit = { model.spotter.finish() } }
             #else
             .statusBarHidden()
             .persistentSystemOverlays(.hidden)
@@ -73,8 +82,10 @@ struct ManualCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open Manual…") { model.isChoosingFile = true }
                 .keyboardShortcut("o")
+            #if !RELEASE
             Button("Read Manual Again") { model.importAgain() }
                 .disabled(model.reader == nil || model.job != nil)
+            #endif
         }
         #if os(iOS)
         CommandGroup(replacing: .appSettings) {

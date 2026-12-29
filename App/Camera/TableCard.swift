@@ -13,7 +13,7 @@ struct TableCard: View {
 
     var body: some View {
         Group {
-            if targets.count > 1 { several } else if let target = targets.first { piece(target) } else { PageStatus(spotter: model.spotter, isReady: model.reader?.pointer != nil) }
+            if targets.count > 1 { several } else if let target = targets.first { piece(target) } else { PageStatus(spotter: model.spotter, reader: model.reader) }
         }
         .padding(.top, isBeside ? 2 : 12)
         .padding(.leading, isBeside ? 18 : 4)
@@ -134,7 +134,7 @@ private struct SearchStatus: View {
         VStack(alignment: .leading, spacing: 5) {
             if let words = spotter.words(needed: needed) {
                 StatusLine(words: words)
-                if words.isComplete, isPicked { Button("Wrong piece?") { spotter.rejectTaken() }.linkButton().help("Notes that the light was wrong, and looks again") }
+                if words.isComplete, isPicked { Button("Wrong piece?") { spotter.rejectTaken() }.linkButton().help("Takes it back, and looks again") }
                 if !words.note.isEmpty { Text(words.note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if hasHint, let hint = spotter.hint(needed: needed, isPicked: isPicked, .here) {
                     Text(hint)
@@ -152,13 +152,17 @@ private struct SearchStatus: View {
 /// While no piece is lit up: how much of the open page is found already.
 private struct PageStatus: View {
     let spotter: Spotter
-    /// Whether the pieces of the manual are known.
-    let isReady: Bool
+    let reader: Reader?
 
     var body: some View {
+        // Whether the pieces of the manual are known
+        let isReady = reader?.pointer != nil
         VStack(alignment: .leading, spacing: 6) {
             Text(Wording.here.invitation(isReady: isReady)).font(.headline)
             if isReady, let words = spotter.pageWords { StatusLine(words: words) }
+            #if RELEASE
+            if let words = reader?.readingWords { StatusLine(words: words).foregroundStyle(.secondary) }
+            #endif
         }
         .animation(.snappy, value: spotter.progress)
     }

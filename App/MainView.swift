@@ -14,9 +14,11 @@ struct MainView: View {
                     layout {
                         ManualSide(reader: reader)
                             .id(ObjectIdentifier(reader))
+                            #if !RELEASE
                             .overlay {
                                 if let job = model.job { ImportCard(job: job) { model.cancelImport() }.transition(.scale(scale: 0.92).combined(with: .opacity)) }
                             }
+                            #endif
                             .frame(width: halves.manual.width, height: halves.manual.height)
                             // Names of long pieces may reach over the edge.
                             .zIndex(1)
@@ -28,7 +30,7 @@ struct MainView: View {
             }
         }
         .ignoresSafeArea()
-        .task { await model.openLastManual() }
+        .task { await model.start() }
         #if DEBUG && os(macOS)
         .task { if Tour.isWanted { await Tour.run(model) } }
         #endif
@@ -75,6 +77,13 @@ private struct WelcomeView: View {
                 Link("Find a manual", destination: URL(string: "https://www.lego.com/service/building-instructions")!).glassButton()
             }
             .controlSize(.large)
+            #if RELEASE
+            Label("Spread the bricks on a white sheet, and put your iPhone 30 to 45 cm above them, looking straight down.", systemImage: "iphone.gen3")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: 360)
+                .padding(.top, 20)
+            #endif
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

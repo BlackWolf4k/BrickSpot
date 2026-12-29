@@ -52,24 +52,8 @@ final class Spotter {
     /// How many of the parts that the open page needs have been found on the table.
     struct Progress: Equatable { var found = 0, total = 0, isDone = false }
 
-    /// What has become of the table that the user has saved: it is on its way, it has to wait for a storage that cannot be reached, or it is there
-    /// and nothing new has been said since.
-    enum Saving { case no, underway, late, done }
-
-    /// What the user has just reported, and may take back.
-    struct Note: Hashable {
-        let kind: Report.Kind
-        /// Share of the live picture.
-        let place: SIMD2<Float>
-        fileprivate let answer: Int
-    }
-
     let camera = CameraLink()
     private(set) var progress = Progress()
-    private(set) var note: Note?
-    /// How much the user has said about the table as it lies, and how far the table that they saved has come.
-    private(set) var markCount = 0
-    private(set) var saving = Saving.no
     /// The piece that was picked in the manual, and the one that the pointer rests on, which comes first for that long.
     private(set) var picked: Quest?
     private(set) var pointed: Quest?
@@ -97,17 +81,6 @@ final class Spotter {
         didSet { Settings.set(usesFlash, for: "Flash"); restart() }
     }
 
-    /// Whether the user tells the search how it does, by clicking into the live picture. What is picked up counts in any case. Nobody is asked if
-    /// there is nowhere to keep the answers.
-    var isCalibrating: Bool {
-        get { wantsToCalibrate && Storage.isThere }
-        set { wantsToCalibrate = newValue; Settings.set(newValue, for: "Calibrate"); film() }
-    }
-    private var wantsToCalibrate = Settings.value("Calibrate") ?? true
-
-    /// Somebody looks at the table in a browser.
-    @ObservationIgnored var isShared = false
-
     /// The size of the live picture and its frame rate. A change switches the camera off and on again.
     var capture: Capture {
         get { camera.capture }
@@ -118,11 +91,6 @@ final class Spotter {
             close()
             wake()
         }
-    }
-
-    /// Whether there is something that the user can vouch for: marks of theirs, or lights that they have seen.
-    var canSave: Bool {
-        isCalibrating && Storage.depot != nil && camera.state == .live && obstacle == nil && [.no, .late].contains(saving) && (markCount > 0 || picked?.lights.contains { $0.state != .taken } == true)
     }
 
     /// All parts of the set, by their numbers in the manual.
@@ -159,23 +127,35 @@ final class Spotter {
     @ObservationIgnored private var beforeTaking: Seen?
     /// Pieces that were picked up a short time ago.
     @ObservationIgnored private var pickups: [Pickup] = []
-    /// Grows whenever there is something new to save.
-    @ObservationIgnored private var edition = 0
-    /// A clip that is still being filmed.
-    @ObservationIgnored private var clip: (name: String, camera: LiveCamera, end: Task<Void, Never>)?
-    /// Hands over what was said, one thing after the other, because a report may take back the one before it.
-    @ObservationIgnored private var sending: Task<Void, Never>?
     /// When somebody last did something, here or on the table.
     @ObservationIgnored private var lastStir = ContinuousClock.now
     #if DEBUG
     @ObservationIgnored private(set) var flashCount = 0
-    /// Kinds of the reports so far, and what is thought of pieces that were picked up a short time ago.
+    /// What became of pieces that were picked up so far, or what is thought of those that were a short time ago.
     @ObservationIgnored private var sent: [String] = []
     var reported: String { "\(sent) waiting \(pickups.map { p in p.verdict.map { "\($0)" } ?? "?" })" }
     /// How the camera stands, in words.
     var standing: String { camera.stand?.camera.map { String(format: "%.0f mm, %.1f°", $0.distance, $0.tilt) } ?? "unknown" }
     /// How the light falls on the table, in words.
     var shining: String { String(format: "level %+.2f contrast %.2f haze %+.3f, searched with %+.2f %.2f %+.3f", meter.light.level, meter.light.contrast, meter.light.haze, lighting.level, lighting.contrast, lighting.haze) }
+    #endif
+
+    // The rest is only for the version that collects: see "What the user says about it".
+    #if os(macOS) && !RELEASE
+    /// What the user has just reported, and may take back.
+    private(set) var note: Note?
+    /// How much the user has said about the table as it lies, and how far the table that they saved has come.
+    private(set) var markCount = 0
+    private(set) var saving = Saving.no
+    private var wantsToCalibrate = Settings.value("Calibrate") ?? true
+    /// Grows whenever there is something new to save.
+    @ObservationIgnored private var edition = 0
+    /// A clip that is still being filmed.
+    @ObservationIgnored private var clip: (name: String, camera: LiveCamera, end: Task<Void, Never>)?
+    /// Hands over what was said, one thing after the other, because a report may take back the one before it.
+    @ObservationIgnored private var sending: Task<Void, Never>?
+    /// Somebody looks at the table in a browser.
+    @ObservationIgnored var isShared = false
     #endif
 
     init() {
@@ -215,7 +195,7 @@ final class Spotter {
 
     /// Lights up a piece that was picked in the manual, until it is put away.
     func look(for element: ManualIndex.Element, step: Int?, count: Int) {
-        note = nil
+        forgetNote()
         pointing?.cancel()
         // Usually the pointer has lit it up already, and it just stays.
         let new = pointed.flatMap { $0.isAbout([element], step: step) ? $0 : nil } ?? Quest([element], step: step, count: count, isPicked: true)
@@ -233,7 +213,7 @@ final class Spotter {
     func putAway() {
         guard picked != nil else { return }
         picked = nil
-        note = nil
+        forgetNote()
         wake()
     }
 
@@ -653,7 +633,9 @@ final class Spotter {
 
     /// Whether anybody can see the table on a screen. If not, nobody expects a flash.
     private var isInView: Bool {
+        #if os(macOS) && !RELEASE
         if isShared { return true }
+        #endif
         #if DEBUG && os(macOS)
         if Tour.isWanted { return true }
         #endif
@@ -679,12 +661,14 @@ final class Spotter {
 
     // MARK: Pieces that were picked up
 
-    /// A lit piece that has disappeared. The user sees at once that it was noticed; but the search only learns from it if the piece stays away.
-    /// Whoever just looks at it, or sorts the pile, puts it back.
+    /// A lit piece that has disappeared. The user sees at once that it was noticed; but it only counts as found if it stays away. Whoever just looks at
+    /// it, or sorts the pile, puts it back.
     private struct Pickup {
-        let light: Light, taking: Taking, report: Report, photos: [String: Photo], time = ContinuousClock.now
+        let light: Light, taking: Taking, time = ContinuousClock.now
         /// When the table was last looked at before that.
         let look: Date
+        /// For whoever wants to know what became of it.
+        let tell: (Taking.Verdict) -> Void
         /// By what the table looked like when it was last searched.
         var verdict: Taking.Verdict?
     }
@@ -694,10 +678,8 @@ final class Spotter {
 
     private func pickedUp(_ light: Light, _ q: Quest, _ s: Seen) {
         // If it may be one of several parts, taking it does not say which.
-        guard let part = q.element?.id, let look = s.views.first(where: { !$0.isFlash })?.look, let (new, photos) = report(.taken, of: q, at: light.middle, wasSure: light.place.wasSure, s) else { return }
-        var report = new
-        report.clip = keepClip()
-        pickups.append(Pickup(light: light, taking: Taking(of: part, from: light.place, places: memory.places(of: part, now: s.glance), before: s.glance, look: look), report: report, photos: photos, look: s.time))
+        guard let part = q.element?.id, let look = s.views.first(where: { !$0.isFlash })?.look else { return }
+        pickups.append(Pickup(light: light, taking: Taking(of: part, from: light.place, places: memory.places(of: part, now: s.glance), before: s.glance, look: look), look: s.time, tell: story(of: light, q, s)))
     }
 
     /// Looks whether something that was picked up lies on the table again.
@@ -710,9 +692,7 @@ final class Spotter {
             pickups[i].verdict = verdict
             guard verdict == .back else { continue }
             pickups.remove(at: i)
-            var report = p.report
-            report.kind = .moved
-            send(report, p.photos)
+            settled(p, .back)
             // It is still to be found, unless another piece was picked in the meantime.
             for q in quests {
                 guard let k = q.lights.firstIndex(where: { $0.id == p.light.id }) else { continue }
@@ -723,49 +703,37 @@ final class Spotter {
         }
     }
 
-    /// Learns from the pieces that have stayed away for long enough.
+    /// Pieces that have stayed away for long enough were found.
     private func settlePickups() {
         for p in pickups where p.verdict != nil && p.time.duration(to: .now) > Self.patience {
             pickups.removeAll { $0.light.id == p.light.id }
-            if p.verdict == .gone { send(p.report, p.photos) }
+            if p.verdict == .gone { settled(p, .gone) }
         }
     }
 
-    // MARK: Films
-
-    /// Seconds that a clip shows before and after something has happened.
-    private static let clipLength = (before: 9.0, after: 5.0)
-
-    /// Films along while calibrating, so that a clip can show what happened before. All of it stays in memory.
-    private func film() {
-        if !isCalibrating { cutClip() }
-        (camera.feed as? LiveCamera)?.film(isCalibrating && Storage.depot != nil)
+    private func settled(_ p: Pickup, _ verdict: Taking.Verdict) {
+        #if DEBUG
+        sent.append("\(verdict)")
+        #endif
+        p.tell(verdict)
     }
 
-    /// Keeps a clip of what is happening right now; returns its name, or nothing if nobody films.
-    private func keepClip() -> String? {
-        guard isCalibrating, Storage.depot != nil, let live = camera.feed as? LiveCamera else { return nil }
-        // One clip can show several things.
-        if let clip { return clip.name }
-        let name = Storage.name(at: .now)
-        clip = (name, live, Task {
-            // The film lags a little behind.
-            try? await Task.sleep(for: .seconds(Self.clipLength.after + 2))
-            if !Task.isCancelled { cutClip() }
-        })
-        return name
+    /// The piece that was just picked up is not the right one after all.
+    func rejectTaken() {
+        guard let picked, let i = picked.lights.lastIndex(where: { $0.state == .taken }), let s = beforeTaking ?? seen else { return }
+        pickups.removeAll { $0.light.id == picked.lights[i].id }
+        recordWrong(picked.lights[i], s)
+        picked.lights.remove(at: i)
+        picked.takenCount -= 1
+        show(picked)
+        wake()
     }
 
-    /// Ends the clip here and sends it, also if it was meant to go on for a little.
-    private func cutClip() {
-        guard let clip else { return }
-        self.clip = nil
-        clip.end.cancel()
-        let clips = clip.camera.clip(seconds: Self.clipLength.before + Self.clipLength.after)
-        hand { for await data in clips { await Storage.depot?.keep(data, as: clip.name + ".mp4", on: .recordings) } }
-    }
+    // MARK: The camera comes and goes
 
     private func sourcesChanged() {
+        // Nobody needs a camera before a manual is open.
+        guard lastTurn != nil else { return }
         if camera.isGone { close(for: .missing) }
         if camera.feed == nil, camera.state != .resting { restart() }
     }
@@ -784,13 +752,12 @@ final class Spotter {
         forgetTable()
     }
 
-    /// The app is about to end. Before it does, what was said has to be handed over, which this returns.
-    func stop() -> Task<Void, Never>? {
+    /// The app is about to end.
+    func stop() {
         work?.cancel()
         ahead?.cancel()
         pointing?.cancel()
         close()
-        return sending
     }
 
     private func forgetTable() {
@@ -815,8 +782,7 @@ final class Spotter {
     private func count() {
         guard let now = camera.glance ?? seen?.glance else { return }
         progress.found = memory.count(of: needs.map(\.element), now: now)
-        let marks = memory.answerCount(now: now)
-        if marks != markCount { markCount = marks }
+        countMarks(now)
     }
 
     /// Shows what has been learnt in the meantime.
@@ -846,7 +812,64 @@ final class Spotter {
         if new != q.lights { q.lights = new }
     }
 
-    // MARK: What the user says about it
+    // MARK: Away from the main thread
+
+    @concurrent private static func finder(_ kit: [(Int, String, Int)]) async -> Finder? { ProjectFolder.library().map { Finder(kit: kit, library: $0) } }
+    /// Nothing if it was not wanted any more before it came to its end.
+    @concurrent private static func find(_ errand: TableMemory.Errand, in look: Look, _ finder: Finder) async -> [Finder.Find]? {
+        let found = finder.find(errand.part, in: look, near: errand.cells)
+        return Task.isCancelled ? nil : found
+    }
+    @concurrent private static func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look, _ finder: Finder) async -> Finder.Find? { finder.find(id, at: pixel, in: look) }
+    @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil, light: TableLight) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room, light: light) }
+    @concurrent private static func light(in flash: Photo, _ finder: Finder) async -> TableLight { finder.light(in: flash, isFlash: true) }
+    @concurrent private static func measured(_ meter: LightMeter, _ frame: CVPixelBuffer, _ finder: Finder) async -> LightMeter { finder.follow(meter, frame) }
+    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, _ finder: Finder) async -> TableCamera? { finder.survey(p, isFlash: isFlash, focal: focal, known: known) }
+
+    @concurrent private static func verdict(_ t: Taking, _ places: [Place], _ now: Glance, _ look: Look) async -> Taking.Verdict { t.verdict(places: places, now: now, look: look) }
+
+    @concurrent private static func photo(_ frame: CVPixelBuffer) async -> Photo? { Photo(frame) }
+
+    /// The photo as the live camera would have taken it; nothing if the two do not fit.
+    @concurrent private static func laidOver(_ still: Photo, _ frame: CVPixelBuffer, _ known: PhotoMapping?) async -> (picture: Photo, mapping: PhotoMapping)? {
+        guard let live = Photo(frame), let mapping = PhotoMapping(photo: still, frame: live) ?? known else { return nil }
+        return (still.warped(by: mapping, width: live.width, height: live.height), mapping)
+    }
+}
+
+// MARK: What the user says about it
+
+#if os(macOS) && !RELEASE
+/// While calibrating, the user tells the search how it does, by clicking into the live picture. That goes to the `Storage`, with the pictures it is about.
+extension Spotter {
+    /// What has become of the table that the user has saved: it is on its way, it has to wait for a storage that cannot be reached, or it is there
+    /// and nothing new has been said since.
+    enum Saving { case no, underway, late, done }
+
+    /// What the user has just reported, and may take back.
+    struct Note: Hashable {
+        let kind: Report.Kind
+        /// Share of the live picture.
+        let place: SIMD2<Float>
+        fileprivate let answer: Int
+    }
+
+    /// Whether the user tells the search how it does. What is picked up counts in any case. Nobody is asked if there is nowhere to keep the answers.
+    var isCalibrating: Bool {
+        get { wantsToCalibrate && Storage.isThere }
+        set { wantsToCalibrate = newValue; Settings.set(newValue, for: "Calibrate"); film() }
+    }
+
+    /// Whether there is something that the user can vouch for: marks of theirs, or lights that they have seen.
+    var canSave: Bool {
+        isCalibrating && Storage.depot != nil && camera.state == .live && obstacle == nil && [.no, .late].contains(saving) && (markCount > 0 || picked?.lights.contains { $0.state != .taken } == true)
+    }
+
+    /// The app is about to end. Before it does, what was said has to be handed over, which this returns.
+    func finish() -> Task<Void, Never>? {
+        stop()
+        return sending
+    }
 
     /// The light that somebody means who points at a place in the live picture.
     func light(at place: SIMD2<Float>) -> Light? {
@@ -912,17 +935,6 @@ final class Spotter {
         if let picked { show(picked) }
     }
 
-    /// The piece that was just picked up is not the right one after all.
-    func rejectTaken() {
-        guard let picked, let i = picked.lights.lastIndex(where: { $0.state == .taken }), let s = beforeTaking ?? seen else { return }
-        pickups.removeAll { $0.light.id == picked.lights[i].id }
-        record(.wrong, picked.lights[i], s)
-        picked.lights.remove(at: i)
-        picked.takenCount -= 1
-        show(picked)
-        wake()
-    }
-
     private func record(_ kind: Report.Kind, _ light: Light, _ s: Seen) { record(kind, at: light.middle, wasSure: light.place.wasSure, s) }
 
     private func record(_ kind: Report.Kind, at place: SIMD2<Float>, wasSure: Bool?, _ s: Seen) {
@@ -934,7 +946,7 @@ final class Spotter {
 
     private func send(_ report: Report, _ photos: [String: Photo]) {
         #if DEBUG
-        sent.append(report.kind.rawValue)
+        sent.append("report " + report.kind.rawValue)
         #endif
         hand { await ReportBook.shared.add(report, photos: photos) }
     }
@@ -985,27 +997,72 @@ final class Spotter {
         return (report, Self.pictures(s.views.filter { !s.glance.changes(since: $0.glance).contains(true) }))
     }
 
-    // MARK: Away from the main thread
-
-    @concurrent private static func finder(_ kit: [(Int, String, Int)]) async -> Finder? { ProjectFolder.library().map { Finder(kit: kit, library: $0) } }
-    /// Nothing if it was not wanted any more before it came to its end.
-    @concurrent private static func find(_ errand: TableMemory.Errand, in look: Look, _ finder: Finder) async -> [Finder.Find]? {
-        let found = finder.find(errand.part, in: look, near: errand.cells)
-        return Task.isCancelled ? nil : found
+    /// How much has been said about the table as it lies.
+    private func countMarks(_ now: Glance) {
+        let marks = memory.answerCount(now: now)
+        if marks != markCount { markCount = marks }
     }
-    @concurrent private static func find(_ id: Int, at pixel: SIMD2<Float>, in look: Look, _ finder: Finder) async -> Finder.Find? { finder.find(id, at: pixel, in: look) }
-    @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil, light: TableLight) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room, light: light) }
-    @concurrent private static func light(in flash: Photo, _ finder: Finder) async -> TableLight { finder.light(in: flash, isFlash: true) }
-    @concurrent private static func measured(_ meter: LightMeter, _ frame: CVPixelBuffer, _ finder: Finder) async -> LightMeter { finder.follow(meter, frame) }
-    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, _ finder: Finder) async -> TableCamera? { finder.survey(p, isFlash: isFlash, focal: focal, known: known) }
 
-    @concurrent private static func verdict(_ t: Taking, _ places: [Place], _ now: Glance, _ look: Look) async -> Taking.Verdict { t.verdict(places: places, now: now, look: look) }
+    private func forgetNote() { note = nil }
 
-    @concurrent private static func photo(_ frame: CVPixelBuffer) async -> Photo? { Photo(frame) }
+    private func recordWrong(_ light: Light, _ s: Seen) { record(.wrong, light, s) }
 
-    /// The photo as the live camera would have taken it; nothing if the two do not fit.
-    @concurrent private static func laidOver(_ still: Photo, _ frame: CVPixelBuffer, _ known: PhotoMapping?) async -> (picture: Photo, mapping: PhotoMapping)? {
-        guard let live = Photo(frame), let mapping = PhotoMapping(photo: still, frame: live) ?? known else { return nil }
-        return (still.warped(by: mapping, width: live.width, height: live.height), mapping)
+    /// The report about a piece that was picked up, with the pictures of that moment. It is only sent when it is clear what became of the piece.
+    private func story(of light: Light, _ q: Quest, _ s: Seen) -> (Taking.Verdict) -> Void {
+        guard let (new, photos) = report(.taken, of: q, at: light.middle, wasSure: light.place.wasSure, s) else { return { _ in } }
+        var report = new
+        report.clip = keepClip()
+        return { [weak self, report] verdict in
+            var report = report
+            if verdict == .back { report.kind = .moved }
+            self?.send(report, photos)
+        }
+    }
+
+    // MARK: Films
+
+    /// Seconds that a clip shows before and after something has happened.
+    private static let clipLength = (before: 9.0, after: 5.0)
+
+    /// Films along while calibrating, so that a clip can show what happened before. All of it stays in memory.
+    private func film() {
+        if !isCalibrating { cutClip() }
+        (camera.feed as? LiveCamera)?.film(isCalibrating && Storage.depot != nil)
+    }
+
+    /// Keeps a clip of what is happening right now; returns its name, or nothing if nobody films.
+    private func keepClip() -> String? {
+        guard isCalibrating, Storage.depot != nil, let live = camera.feed as? LiveCamera else { return nil }
+        // One clip can show several things.
+        if let clip { return clip.name }
+        let name = Storage.name(at: .now)
+        clip = (name, live, Task {
+            // The film lags a little behind.
+            try? await Task.sleep(for: .seconds(Self.clipLength.after + 2))
+            if !Task.isCancelled { cutClip() }
+        })
+        return name
+    }
+
+    /// Ends the clip here and sends it, also if it was meant to go on for a little.
+    private func cutClip() {
+        guard let clip else { return }
+        self.clip = nil
+        clip.end.cancel()
+        let clips = clip.camera.clip(seconds: Self.clipLength.before + Self.clipLength.after)
+        hand { for await data in clips { await Storage.depot?.keep(data, as: clip.name + ".mp4", on: .recordings) } }
     }
 }
+#else
+/// The version that is passed on and the iPad only find bricks. Nobody is told about it, and nothing is kept.
+extension Spotter {
+    func finish() { stop() }
+    private func hasNews() {}
+    private func countMarks(_ now: Glance) {}
+    private func forgetNote() {}
+    private func recordWrong(_ light: Light, _ s: Seen) {}
+    private func story(of light: Light, _ q: Quest, _ s: Seen) -> (Taking.Verdict) -> Void { { _ in } }
+    private func film() {}
+    private func cutClip() {}
+}
+#endif

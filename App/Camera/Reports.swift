@@ -1,3 +1,4 @@
+#if os(macOS) && !RELEASE
 import Depot
 import Foundation
 import ImageIO
@@ -83,3 +84,4 @@ extension CGImage {
         return CGImageDestinationFinalize(out) ? data as Data : nil
     }
 }
+#endif

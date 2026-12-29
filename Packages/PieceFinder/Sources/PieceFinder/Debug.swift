@@ -1,3 +1,4 @@
+#if !RELEASE
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -225,3 +226,4 @@ extension Finder {
         return out
     }
 }
+#endif

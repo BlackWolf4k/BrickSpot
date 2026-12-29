@@ -1,4 +1,3 @@
-#if os(macOS) && !WITHOUT_STORAGE
 import Foundation
 
 /// Where BrickSpot keeps what it collects: a folder on another computer, used as a ring. Once a shelf is full, its oldest files make room for new
@@ -195,4 +194,3 @@ public actor Depot {
     /// Ends every connection at once, for when the app itself ends. Whatever is still on its way does not arrive.
     public nonisolated static func hangUp() { Connection.endAll() }
 }
-#endif

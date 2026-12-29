@@ -171,6 +171,7 @@ public struct TableMemory: Sendable {
         return answers.count { seen.isUntouched($0.place, since: $0.moment) }
     }
 
+    #if !RELEASE
     /// Everything that has been said about the table and still holds, for each part, together with the lights that nobody has said anything about.
     /// Those of `parts` are included in any case. `size` is that of the pictures.
     public func marks(with parts: [Int], now: Glance, in size: SIMD2<Float>) -> [(part: Int, marks: [CheckedTable.Mark])] {
@@ -185,6 +186,7 @@ public struct TableMemory: Sendable {
             return marks.isEmpty ? nil : (part, marks)
         }
     }
+    #endif
 
     // MARK: Details
 

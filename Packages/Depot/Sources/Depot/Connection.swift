@@ -1,4 +1,3 @@
-#if os(macOS) && !WITHOUT_STORAGE
 import Foundation
 import os
 
@@ -164,4 +163,3 @@ struct Message: Sendable {
         return data.subdata(in: position..<position + count)
     }
 }
-#endif

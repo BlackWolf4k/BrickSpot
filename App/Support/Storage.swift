@@ -1,14 +1,10 @@
+#if os(macOS) && !RELEASE
 import Depot
 import SwiftUI
 
 /// Where everything the app collects goes: a folder on another computer, such as a NAS, that `Config/storage.json` names. It goes there straight
 /// from memory. Without that file, as on any other Mac, nothing is kept.
 nonisolated enum Storage {
-    /// Versions that are passed on have no storage; see `build-app.sh`.
-    #if WITHOUT_STORAGE
-    static let depot: Depot? = nil
-    static let isThere = false
-    #else
     static let depot: Depot? = {
         // What a script makes up does not belong there: it names a place of its own, or nothing is kept.
         if let own = Settings.argument("storage") { return Depot.Place(contentsOf: URL(fileURLWithPath: own)).map(Depot.init) }
@@ -18,7 +14,6 @@ nonisolated enum Storage {
     /// Whether the app asks how the search does. Without a place to keep the answers, it would ask for nothing. Only scripts try it out then, unless
     /// they say `-storage none`, to see what the app is like on another Mac.
     static var isThere: Bool { depot != nil || Settings.argument("tour") != nil && Settings.argument("storage") == nil }
-    #endif
 
     /// A name that sorts by time.
     static func name(at time: Date) -> String {
@@ -27,7 +22,6 @@ nonisolated enum Storage {
     }
 }
 
-#if os(macOS)
 /// Lets nothing get lost when the app quits: it disappears at once, but only ends when everything it has collected is where it belongs.
 final class Goodbye: NSObject, NSApplicationDelegate {
     /// Switches off whatever must not go on unseen, and returns what still has to be handed over.

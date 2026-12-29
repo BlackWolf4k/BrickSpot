@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && !RELEASE
 import SwiftUI
 
 /// Takes double-clicks and right-clicks with their exact place, which SwiftUI menus do not tell.

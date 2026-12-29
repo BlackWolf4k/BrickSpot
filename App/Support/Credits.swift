@@ -16,7 +16,12 @@ enum Credits {
         let credits = NSMutableAttributedString(text), centred = NSMutableParagraphStyle()
         centred.alignment = .center
         credits.addAttributes([.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: centred], range: NSRange(location: 0, length: credits.length))
+        #if RELEASE
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        #else
+        // The two versions look much the same.
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .version: "\(Bundle.main.infoDictionary?["CFBundleVersion"] ?? "?"), Debug"])
+        #endif
     }
     #endif
 }

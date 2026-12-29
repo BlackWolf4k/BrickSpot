@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && !RELEASE
 import CoreGraphics
 import ManualKit
 import PieceFinder

@@ -4,37 +4,53 @@ Shows a LEGO building manual next to the live picture of an iPhone above your br
 
 Everything runs on this Mac, without internet and without an AI service.
 
-## Start
+## Two versions
 
-Double-click `BrickSpot.app`. It opens the manual in the `Manuals` folder by itself.
+| | Release | Debug |
+|---|---|---|
+| Where it is | `Releases/0.2/BrickSpot.app` | `BrickSpot.app` in this folder |
+| What for | to build with, and to pass on to other Macs | to make the search better |
+| Manual | asks for one at every start | opens the last one, or the one in `Manuals`, by itself |
+| Reading it | at every start, while you use it already | once; the result is saved next to the PDF |
+| Camera | takes your iPhone by itself | asks once, and remembers it |
+| Settings | the camera | the camera, the iPad, and Calibrate |
+| What is saved | nothing | your settings, and what you say about the lights, on your NAS |
+| When its window closes | ends at once | ends as soon as the NAS has everything |
 
-- macOS asks once whether BrickSpot may open files in your Documents folder, and once whether it may use the camera. It needs both.
-- A new manual is read through once, which takes about a minute for set 10367. The result is saved next to the PDF as a `.brickindex` file.
-- On this Mac, leave the app in this folder: it finds the manual, the samples and the place of the storage next to it. It also runs without them, see "On another Mac".
+Both find bricks in the same way. The code for the NAS, for the iPad, for Calibrate and for saving is not in the Release at all.
 
-## On another Mac
+## Start the Release
 
-`BrickSpot.app` brings along everything it needs, also the shapes of all parts. It runs on any Mac with an Apple chip (M1 or later) and macOS 26 or later. Nothing has to be installed there.
+It runs on any Mac with an Apple chip (M1 or later) and macOS 26 or later. Nothing has to be installed, and it needs nothing but itself: copy `BrickSpot.app`, about 140 MB, to wherever you like, and double-click it.
 
-1. **Copy the app**, about 140 MB. With a USB stick or a shared folder, it then opens with a double-click. After AirDrop or a download, macOS stops it the first time, see below.
-2. **Copy the `Manuals` folder too**, and keep it next to the app. Then the manual opens by itself, and it does not have to be read again. Without it, BrickSpot asks for a PDF, and "Find a manual" opens the page of the LEGO Group where they are.
-3. **Bring the iPhone.** It shows up as a camera if it is signed in to the same Apple Account as the Mac, with Wi-Fi and Bluetooth on. macOS asks once whether BrickSpot may use the camera, and once for the folder if the manual is on the desktop, in Documents, in Downloads or on a USB stick.
+1. **Allow the camera.** macOS asks for it at the first start on each Mac.
+2. **Open a manual.** Drop the PDF on the window, or click "Choose PDF…". "Find a manual" opens the page of the LEGO Group where they are. BrickSpot turns to the first step and looks for its bricks after about four seconds. Meanwhile it reads the drawings, page by page: those of the first steps are there after about ten seconds, those of the last ones after about 70. Until then, the parts boxes work already.
+3. **Bring the iPhone**, see "Set up the camera". BrickSpot takes it by itself as soon as it shows up. It only asks if there are several, or none at all.
 
-**If macOS stops it:** the message says that Apple could not check BrickSpot. For that check, the app would have to come from a paid developer account. Click Done, open System Settings > Privacy & Security, scroll down to Security, and click "Open Anyway". The button is there for about an hour. macOS asks for the password once, and never stops this copy again. Then drag the app into another folder once, for example Applications. Until you do, macOS starts it from a protected copy, which does not see the `Manuals` folder. If there is no such button, take the mark off that AirDrop or the browser has put on the app:
+BrickSpot writes no files and remembers nothing, so the next start is like the first one. What stays on the Mac comes from macOS: that BrickSpot may use the camera, and a small cache for the graphics processor in a temporary folder. Whenever you choose a file, macOS also notes the last folder and the like for the app; BrickSpot takes that back when it ends.
+
+**If macOS stops it:** after AirDrop or a download, a message says that Apple could not check BrickSpot. For that check, the app would have to come from a paid developer account. Click Done, open System Settings > Privacy & Security, scroll down to Security, and click "Open Anyway". The button is there for about an hour. macOS asks for the password once, and never stops this copy again. From a USB stick or a shared folder, it opens right away. If there is no such button, take the mark off that AirDrop or the browser has put on the app:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/BrickSpot.app
 ```
 
-- Calibrate and the Save button are only there if a storage is set up. For that, copy the `Config` folder with `storage.json` next to the app, and set up `ssh` on that Mac as described under "What is collected". Leave the certificate in that folder out.
-- To give the app to somebody else, build a version without the storage, see "Change it", and leave out the manual. Before that, look at the terms mentioned under "Sources and licences".
+Before you give the app to somebody else, look at the terms mentioned under "Sources and licences".
+
+## Start the Debug version
+
+Double-click `BrickSpot.app` in this folder. It opens the manual in the `Manuals` folder by itself.
+
+- macOS asks once whether BrickSpot may open files in your Documents folder, and once whether it may use the camera. It needs both.
+- A new manual is read through once, which takes about a minute for set 10367. The result is saved next to the PDF as a `.brickindex` file.
+- Leave the app in this folder: it finds the manual, the samples and the place of the storage next to it.
 
 ## Set up the camera
 
 1. Put a plain white sheet on the table and spread the bricks on it. They may touch, but what lies under another piece cannot be found. The colour of the lamp hardly matters, but the sheet does: on dark wood, most bricks are not found.
 2. Hold the iPhone above them, 30 to 45 cm high, pointing straight down. Up to about 60 cm works, but fewer pieces are found.
-3. Keep Wi-Fi and Bluetooth on. The iPhone shows up as a camera by itself (Apple calls this Continuity Camera).
-4. The first time, BrickSpot asks which camera to use and remembers the answer.
+3. Keep Wi-Fi and Bluetooth on, and sign in to the same Apple Account on the iPhone and the Mac. Then the iPhone shows up as a camera by itself (Apple calls this Continuity Camera).
+4. The Release takes it at once. The Debug version asks the first time, and remembers the answer.
 
 Keep shadows off the table, for example that of the box. Dark grey looks black in a shadow, and then the flash is needed more often.
 
@@ -58,24 +74,28 @@ The left half shows one page of the manual, the right half the live picture. As 
 | jump | slider at the bottom edge, ⌘↑ for the first step, ⌘L for the parts list |
 | zoom | pinch, or ⌘+ and ⌘−; ⌘0 fits the page to the window |
 | open another manual | drop a PDF on the window, or ⌘O |
-| read a manual again | File > Read Manual Again |
+| read a manual again | File > Read Manual Again† |
 | switch cameras | menu at the top right |
 | forget everything and search again, with flash | ⌘R |
 | turn the live picture | ⌘T |
 | switch the flash off for good | Camera > Use the Flash When Needed |
 | open the settings | ⌘, |
 
-\* While Calibrate is on, see "Settings".
+\* In the Debug version while Calibrate is on, see "Settings".
+† In the Debug version. The Release reads it at every start.
 
 **In the drawings, only the pieces from the step's parts box can be pointed at and clicked**, and never more of a part than the box says. If the drawing does not tell which one it is, the matches of all it may be light up, dashed, and a click asks you. It offers only parts from that box, and a click anywhere else closes the question again. Your answer counts for every drawing that shows the piece.
 
 **A solid light** means the piece is there. **A dashed one** is a close match, but could be a part that looks much the same.
 
-**When you take a piece**, its light goes out and it is counted. If it turns up again somewhere on the table within 30 seconds, you only moved it or had a look at it: the count goes back, and nothing is learned from it.
+**When you take a piece**, its light goes out and it is counted. If it turns up again somewhere on the table within 30 seconds, you only moved it or had a look at it: the count goes back, and nothing is learned from it. If you took a wrong one, click "Wrong piece?" once the count is complete: BrickSpot takes the piece back and looks again.
 
 ### Settings
 
+The Release only has the first two, and forgets them when it ends.
+
 - **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
+- **iPad** offers BrickSpot to an iPad's browser, see "On an iPad".
 - **Calibrate** lets you say with clicks whether lights are right, wrong or missing. It is only there if a storage is set up, because otherwise nothing of it could be kept. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. When you have gone through the lights and marked what was wrong or missed, save the table: tables you have checked yourself are what the search learns most from. See "What is collected".
 
 ## On an iPad
@@ -84,7 +104,7 @@ There are two ways. Both show the manual and the live picture, next to each othe
 
 ### In Safari, without a developer account
 
-The Mac does all the work, and the iPhone stays the camera. The iPad only opens a page that BrickSpot offers in your own network. Nothing has to be installed there, and neither an Apple developer account nor Developer Mode is needed.
+This needs the Debug version on the Mac. The Mac does all the work, and the iPhone stays the camera. The iPad only opens a page that BrickSpot offers in your own network. Nothing has to be installed there, and neither an Apple developer account nor Developer Mode is needed.
 
 1. On the Mac, open the settings (⌘,) and tick "Use BrickSpot on an iPad".
 2. Point the iPad's camera at the code that shows up there, and open the link.
@@ -170,6 +190,8 @@ BrickSpot uses one camera of the iPhone only. A Mac gets the wide-angle one as "
 
 ## What is collected
 
+The Release collects nothing: the code for it is not in it. The rest of this section is about the Debug version.
+
 Without the file `Config/storage.json` next to the app, nothing is kept, and Calibrate and the Save button are not there. With it, BrickSpot sends what you say about the lights, and pictures of the table, to a folder on another computer of yours, such as a NAS:
 
 ```json
@@ -203,11 +225,12 @@ Without the file `Config/storage.json` next to the app, nothing is kept, and Cal
 
 ## Change it
 
-`./build-app.sh` builds the app anew and replaces `BrickSpot.app`. Quit BrickSpot first. `BrickSpot.xcodeproj` opens the project in Xcode.
+- `./build-app.sh` builds the Debug version anew and replaces `BrickSpot.app`. Quit BrickSpot first.
+- `./build-app.sh release` builds the Release, into a folder of `Releases` that is named after the version. That number is `MARKETING_VERSION` in the project.
+- `./build-ipad.sh` builds the app for the iPad, see "On an iPad".
+- `BrickSpot.xcodeproj` opens the project in Xcode, where the two versions are the configurations Debug and Release.
 
-`./build-ipad.sh` builds the app for the iPad, see "On an iPad".
-
-`./build-app.sh 0.1` builds a version to keep or to pass on, here `Versions/0.1/BrickSpot.app`. It has no storage: the code that sends pictures and reports to another computer is not in it, and neither are "Calibrate" and the Save button. Version 0.1 is what the git tag `v0.1` holds. It is older than the rest and still needs this project folder for the parts library.
+What only the Debug version has stands between `#if !RELEASE` and `#endif` in the code. Only the Release is built with `RELEASE`, and it leaves out the package `Depot` and the page for the iPad.
 
 | Folder | Content |
 |---|---|
@@ -220,16 +243,17 @@ Without the file `Config/storage.json` next to the app, nothing is kept, and Cal
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
 | `Tools` | the script that trains the search, and one that moves working files to the other computer |
-| `Versions` | versions that were kept, such as 0.1, and the app for the iPad |
+| `Releases` | the Release, one folder for each version |
+| `Versions` | the app for the iPad, and older versions that were kept, such as 0.1 (git tag `v0.1`), which still needs this folder for the parts library |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
-- The project is a git repository on this Mac only. The app, the kept versions, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
+- The project is a git repository, and `git push nas main` copies it to the NAS. The apps, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
 - Mac and iPad share nearly all of the code. What differs is in `App/Support/Platform.swift`, and in `MouseCanvas.swift` and `TouchCanvas.swift` next to `App/Manual/PageCanvas.swift`. The page for Safari is `App/Share/page.html` with its `page.css` and `page.js`.
 - `Config/signing.keychain-db` holds a certificate that is only for BrickSpot on this Mac. Thanks to it, macOS keeps the permissions after a new build. Without the file the app still builds, but macOS asks again.
 - Raise `ManualIndex.currentVersion` whenever the recognition of drawings changes. Saved results are then made anew.
 - Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples. See "What training and tests need".
 - `swift run -c release manualtool` in `Packages/ManualKit` lists the commands for looking into a manual. `findtool` in `Packages/PieceFinder` does the same for camera pictures; `findtool ../../Library reports` compares the search with what was reported, and `findtool ../../Library judge 05` or `judge gold/<name>` says how well it does on a table.
-- Debug builds can be operated and photographed by a script, see `App/Support/Tour.swift`. Such runs collect nothing, unless they are given a storage of their own with `-storage`.
+- The Debug version can be operated and photographed by a script, see `App/Support/Tour.swift`. Such runs collect nothing, unless they are given a storage of their own with `-storage`.
 - The hidden `.build` folders in `Packages` only speed up building and testing. They take up to 1.1 GB and can be deleted.
 - `python3 Tools/stow.py <folder>` keeps this Mac free of large working files, such as test builds and measurements: it packs a folder, copies it to `claude` next to `gold` on the other computer, reads everything back and compares it. Then the folder can be deleted here. `--list` shows what is there, `--fetch` brings a part of it back.
 
@@ -256,7 +280,7 @@ Measured on an M2 with 16 GB:
 | Numbers in use, solid pieces | 10 minutes to collect, 12 seconds to learn | 8, of four tables | 3.7 MB |
 | Numbers in use, clear pieces | 40 seconds to collect, half a minute to learn and compare | 10, of five tables | 4.7 MB, 3.7 of them the same as above |
 | Learning from everything known so far | 16 minutes to collect, 2 to learn and compare | 28, of 16 tables | 13 MB |
-| All 108 tests | 3 minutes, 2 of them for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
+| All 109 tests | 3 minutes, 2 of them for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
 
 Collecting writes up to 18 MB of numbers, which are no longer needed after that. A saved table takes about 1.5 MB on the other computer.
 
@@ -266,7 +290,7 @@ Each sample is a live frame and a photo with flash of the same table, for exampl
 
 `05_pieces.txt`, `07_pieces.txt`, `10_pieces.txt` and `11_pieces.txt` say what lies where: x and y in the live frame, then the element numbers it could be, or a question mark. `kit.txt` lists the elements of the set and how many there are.
 
-To record more, start a debug build with `-record <folder>`; `App/Support/Recorder.swift` says how. Save the frame as `12_live.jpg` and the photo as `12_flash.jpg`.
+To record more, start the Debug version with `-record <folder>`; `App/Support/Recorder.swift` says how. Save the frame as `12_live.jpg` and the photo as `12_flash.jpg`.
 
 ## Sources and licences
 

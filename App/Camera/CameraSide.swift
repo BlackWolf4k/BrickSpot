@@ -19,7 +19,9 @@ struct CameraSide: View {
                         #endif
                         if let sample = camera.sample { SampleSwitch(spotter: spotter, number: sample.number, count: sample.count) }
                         Spacer()
+                        #if os(macOS) && !RELEASE
                         if spotter.isCalibrating { SaveButton(spotter: spotter) }
+                        #endif
                         SourceMenu(spotter: spotter)
                     }
                     .frame(height: Plan.bar)
@@ -70,7 +72,7 @@ private struct TablePicture: View {
                 if let feed = camera.feed {
                     LivePreview(layer: feed.layer, turns: camera.turns)
                     LightsView(lights: spotter.lights, picture: turned, isSearching: camera.state == .live && spotter.phase.isSearching)
-                    #if os(macOS)
+                    #if os(macOS) && !RELEASE
                     if spotter.isCalibrating {
                         ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
                             guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
@@ -81,8 +83,10 @@ private struct TablePicture: View {
                 }
                 CameraNotice(spotter: spotter)
             }
+            #if os(macOS) && !RELEASE
             .overlay { if let note = spotter.note { NoteBubble(note: note, place: turned.point(at: note.place), room: room.size) { spotter.withdrawReport() }.id(note).transition(.scale(scale: 0.8).combined(with: .opacity)) } }
             .animation(.bouncy(duration: 0.3), value: spotter.note)
+            #endif
         }
         .clipShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .contain)
@@ -90,6 +94,7 @@ private struct TablePicture: View {
     }
 }
 
+#if os(macOS) && !RELEASE
 /// Keeps the table with everything that is marked on it. It is only there while calibrating.
 private struct SaveButton: View {
     let spotter: Spotter
@@ -147,6 +152,8 @@ private struct SaveButton: View {
     }
 }
 
+#endif
+
 /// Takes the place of the live picture while there is none, and says why.
 private struct CameraNotice: View {
     let spotter: Spotter
@@ -180,6 +187,7 @@ private struct CameraNotice: View {
     }
 }
 
+#if os(macOS) && !RELEASE
 /// Says that a report was noted, next to the place it is about.
 private struct NoteBubble: View {
     let note: Spotter.Note
@@ -205,3 +213,4 @@ private struct NoteBubble: View {
         .position(x: min(max(place.x, 120), room.width - 120), y: isAbove ? place.y - 34 : place.y + 34)
     }
 }
+#endif

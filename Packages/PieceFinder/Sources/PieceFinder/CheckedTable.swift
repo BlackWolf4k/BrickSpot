@@ -1,3 +1,4 @@
+#if !RELEASE
 import CoreGraphics
 import CoreText
 import Foundation
@@ -141,3 +142,4 @@ extension CheckedTable.Mark.Kind {
         }
     }
 }
+#endif

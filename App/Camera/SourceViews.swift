@@ -9,7 +9,11 @@ struct SourceChooser: View {
         VStack(spacing: 18) {
             VStack(spacing: 6) {
                 Text("Which camera looks at your bricks?").font(.title.weight(.semibold))
+                #if RELEASE
+                Text(sources.all.contains { $0.kind == .iPhone } ? "You can switch at any time at the top right." : "As soon as your iPhone shows up, it is used by itself.").foregroundStyle(.secondary)
+                #else
                 Text("It is remembered. You can switch at any time at the top right.").foregroundStyle(.secondary)
+                #endif
             }
             VStack(spacing: 10) {
                 ForEach(sources.all) { source in

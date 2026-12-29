@@ -32,7 +32,7 @@ struct CameraSource: Identifiable, Hashable {
     }
 }
 
-/// The cameras that are there right now, and the one the user looks through, which is remembered.
+/// The cameras that are there right now, and the one the user looks through, which is remembered. The Release does not ask if there is an iPhone.
 @Observable
 final class CameraSources {
     private(set) var all: [CameraSource] = []
@@ -76,6 +76,10 @@ final class CameraSources {
         chosen = source
     }
 
+    #if RELEASE && DEBUG
+    var hasPhone = Settings.argument("phone") != nil { didSet { refresh(); onChange() } }
+    #endif
+
     func device(for source: CameraSource) -> AVCaptureDevice? { discovery?.devices.first { $0.uniqueID == source.id } }
 
     private func refresh() {
@@ -91,6 +95,15 @@ final class CameraSources {
         let order: [CameraSource.Kind] = [.iPhone, .iPad, .connected, .builtIn]
         all.sort { (order.firstIndex(of: $0.kind)!, $0.name) < (order.firstIndex(of: $1.kind)!, $1.name) }
         if hasSamples { all.append(.samples) }
+        #if RELEASE
+        #if DEBUG
+        // With `-phone samples`, scripts find out what happens when an iPhone shows up.
+        if hasPhone { all.insert(CameraSource(id: CameraSource.samples.id, name: "iPhone", kind: .iPhone), at: 0); all.removeAll { $0.kind == .samples } }
+        #endif
+        // With several of them, only the user knows which one is above the table.
+        let phones = all.filter { $0.kind == .iPhone }
+        if !isDecided, phones.count == 1 { choose(phones[0]) }
+        #endif
         // The same iPhone may come back under another number.
         let id: String? = Settings.value(Self.idKey), name: String? = Settings.value(Self.nameKey)
         chosen = all.first { $0.id == id } ?? all.first { $0.name == name }

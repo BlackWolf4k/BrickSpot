@@ -121,6 +121,7 @@ public struct PieceMap: Sendable {
     }
 }
 
+#if !RELEASE
 extension ManualIndex {
     /// The index is kept next to its manual, so the two travel together.
     public static func fileURL(for manual: URL) -> URL { manual.deletingPathExtension().appendingPathExtension("brickindex") }
@@ -153,7 +154,10 @@ extension ManualIndex {
             try data.write(to: other, options: .atomic)
         }
     }
+}
+#endif
 
+extension ManualIndex {
     /// Cheap to compute and different for any other manual: length plus a sample of the contents.
     static func fingerprint(of url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }

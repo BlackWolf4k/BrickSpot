@@ -16,32 +16,39 @@ public struct ImportProgress: Sendable {
     public var picture: CGImage?
 }
 
-/// Turns a manual into a `ManualIndex`: a one-off job per manual that takes a few seconds.
+/// Turns a manual into a `ManualIndex`, which takes about a minute.
 public enum ManualImporter {
-    /// `progress` is called from background threads. Stops early with `CancellationError` when the surrounding task is cancelled.
-    /// With a `library` of exact shapes many more pieces are told apart; without one, shapes are read from the pictures in the manual.
+    /// A manual that is still being read. Everything but the drawings is known within a few seconds; those follow page by page, in building order.
+    public struct Reading: Sendable {
+        /// What is known so far. Later ones only add drawings.
+        public let index: ManualIndex
+        /// Pages whose drawings are still to come.
+        public let unread: Set<Int>
+    }
+
+    #if !RELEASE
+    /// Reads a manual and saves what comes out, so that this has to be done only once.
     public static func run(_ url: URL, library: PartLibrary? = nil, progress: @escaping @Sendable (ImportProgress) -> Void = { _ in }) throws -> ManualIndex {
+        let index = try read(url, library: library, progress: progress)
+        progress(ImportProgress(stage: .saving, fraction: 0.96))
+        try index.save(for: url)
+        progress(ImportProgress(stage: .saving, fraction: 1))
+        return index
+    }
+    #endif
+
+    /// Reads a manual and saves nothing. `progress` is called from background threads; `early` gets what is known in the meantime, for whoever does
+    /// not want to wait. Stops early with `CancellationError` when the surrounding task is cancelled.
+    /// With a `library` of exact shapes many more pieces are told apart; without one, shapes are read from the pictures in the manual.
+    @discardableResult
+    public static func read(_ url: URL, library: PartLibrary? = nil, progress: (@Sendable (ImportProgress) -> Void)? = nil, early: ((Reading) -> Void)? = nil) throws -> ManualIndex {
         let source = try ManualSource(url: url)
-        let structure = ManualStructure.read(source) { progress(ImportProgress(stage: .readingPages, fraction: 0.3 * $0, picture: $1?.cutout())) }
+        let structure = ManualStructure.read(source) { progress?(ImportProgress(stage: .readingPages, fraction: 0.3 * $0, picture: $1?.cutout())) }
         try Task.checkCancellation()
         guard !structure.inventory.isEmpty, structure.steps.buildPages != nil else { throw ManualError.notAManual(url) }
 
         let recognizer = Recognizer(structure, library: library), shown = recognizer.pictures, models = recognizer.models
-        let drawings = structure.drawings(source)
-        try Task.checkCancellation()
-
         let needs = structure.needs, stepCount = structure.steps.stepNumbers.max() ?? 0
-        var found: [Int: [ManualIndex.Drawing]] = [:]
-        try recognizer.indexer().run(drawings) { report in
-            let r = report.indexed
-            found[r.drawing.page, default: []].append(.init(r))
-            // Only finished steps make a pleasant flip-book; sub-builds would jump around.
-            let isMain = !r.drawing.isCallout && r.drawing.part == 99
-            progress(ImportProgress(stage: .findingPieces, fraction: 0.32 + 0.63 * Double(report.number + 1) / Double(drawings.count), step: r.drawing.step, stepCount: stepCount,
-                                    picture: isMain ? preview(report.analysis.drawing, r) : nil))
-        }
-
-        progress(ImportProgress(stage: .saving, fraction: 0.96))
         var steps: [Int: [Int]] = [:]
         for (step, list) in needs { for n in list { steps[n.entry, default: []].append(step) } }
         let images = Parallel.map(shown.count) { shown[$0].png() }
@@ -53,12 +60,31 @@ public enum ManualImporter {
         var spots: [Int: [ManualIndex.Spot]] = [:]
         for p in structure.parts { if let m = p.match { spots[p.part.page, default: []].append(.init(rect: p.part.rect, element: m.entry, quantity: p.part.quantity, step: p.step)) } }
         for (i, e) in structure.inventory.enumerated() { spots[e.page, default: []].append(.init(rect: e.rect, element: i, quantity: e.quantity, step: nil)) }
-        let pages = Dictionary(uniqueKeysWithValues: Set(spots.keys).union(found.keys).map { ($0, ManualIndex.Page(spots: spots[$0] ?? [], drawings: found[$0] ?? [])) })
-        let index = ManualIndex(version: ManualIndex.currentVersion, source: ManualIndex.fingerprint(of: url) ?? "", elements: elements, pages: pages, stepCount: stepCount)
+        let fingerprint = ManualIndex.fingerprint(of: url) ?? ""
+        var found: [Int: [ManualIndex.Drawing]] = [:]
+        /// Everything that is known, except for the drawings of some pages.
+        func index(without unread: Set<Int> = []) -> ManualIndex {
+            let pages = Dictionary(uniqueKeysWithValues: Set(spots.keys).union(found.keys).map { ($0, ManualIndex.Page(spots: spots[$0] ?? [], drawings: unread.contains($0) ? [] : found[$0] ?? [])) })
+            return ManualIndex(version: ManualIndex.currentVersion, source: fingerprint, elements: elements, pages: pages, stepCount: stepCount)
+        }
+
+        let drawings = structure.drawings(source)
         try Task.checkCancellation()
-        try index.save(for: url)
-        progress(ImportProgress(stage: .saving, fraction: 1))
-        return index
+        var left = Dictionary(drawings.map { ($0.page, 1) }, uniquingKeysWith: +)
+        early?(Reading(index: index(), unread: Set(left.keys)))
+        try recognizer.indexer().run(drawings) { report in
+            let r = report.indexed, page = r.drawing.page
+            found[page, default: []].append(.init(r))
+            left[page] = left[page].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if let early, left[page] == nil { early(Reading(index: index(without: Set(left.keys)), unread: Set(left.keys))) }
+            guard let progress else { return }
+            // Only finished steps make a pleasant flip-book; sub-builds would jump around.
+            let isMain = !r.drawing.isCallout && r.drawing.part == 99
+            progress(ImportProgress(stage: .findingPieces, fraction: 0.32 + 0.63 * Double(report.number + 1) / Double(drawings.count), step: r.drawing.step, stepCount: stepCount,
+                                    picture: isMain ? preview(report.analysis.drawing, r) : nil))
+        }
+        try Task.checkCancellation()
+        return index()
     }
 
     /// A small picture of the drawing for the progress view: the pieces of its step glow.

@@ -1,4 +1,4 @@
-#if DEBUG && os(macOS)
+#if DEBUG && os(macOS) && !RELEASE
 import AVFoundation
 import CoreImage
 import SwiftUI

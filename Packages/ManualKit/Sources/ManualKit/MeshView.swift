@@ -72,7 +72,7 @@ extension PartView {
     }
 }
 
-#if os(macOS)
+#if os(macOS) && !RELEASE
 extension Diagnostics {
     /// Draws every part from its library shape the way the parts box shows it, and compares the two.
     public static func shapes(_ source: ManualSource, library folder: URL, to out: URL) {

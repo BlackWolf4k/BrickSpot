@@ -14,7 +14,6 @@
 		B0000000000000000000A011 /* ManualKit in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A111 /* ManualKit */; };
 		B0000000000000000000A012 /* BrickParts in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A112 /* BrickParts */; };
 		B0000000000000000000A013 /* PieceFinder in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A113 /* PieceFinder */; };
-		B0000000000000000000A014 /* Depot in Frameworks */ = {isa = PBXBuildFile; productRef = B0000000000000000000A114 /* Depot */; };
 		B0000000000000000000A021 /* Library in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000B021 /* Library */; };
 		B0000000000000000000A022 /* Library in Resources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000B021 /* Library */; };
 /* End PBXBuildFile section */
@@ -24,6 +23,7 @@
 		B0000000000000000000B002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B0000000000000000000B003 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		B0000000000000000000B011 /* BrickSpot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BrickSpot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0000000000000000000B004 /* Info-Release.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Release.plist"; sourceTree = "<group>"; };
 		B0000000000000000000B012 /* Info-iPad.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-iPad.plist"; sourceTree = "<group>"; };
 		B0000000000000000000B021 /* Library */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Library; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -71,7 +71,6 @@
 				B0000000000000000000A011 /* ManualKit in Frameworks */,
 				B0000000000000000000A012 /* BrickParts in Frameworks */,
 				B0000000000000000000A013 /* PieceFinder in Frameworks */,
-				B0000000000000000000A014 /* Depot in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -102,6 +101,7 @@
 			isa = PBXGroup;
 			children = (
 				B0000000000000000000B002 /* Info.plist */,
+				B0000000000000000000B004 /* Info-Release.plist */,
 				B0000000000000000000B012 /* Info-iPad.plist */,
 			);
 			path = Config;
@@ -156,7 +156,6 @@
 				B0000000000000000000A111 /* ManualKit */,
 				B0000000000000000000A112 /* BrickParts */,
 				B0000000000000000000A113 /* PieceFinder */,
-				B0000000000000000000A114 /* Depot */,
 			);
 			productName = "BrickSpot iPad";
 			productReference = B0000000000000000000B011 /* BrickSpot.app */;
@@ -314,13 +313,14 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
 				DEPLOYMENT_POSTPROCESSING = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = "Depot.o page.html page.css page.js icon.png";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_FILE = "Config/Info-Release.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = BrickSpot;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "BrickSpot looks for the piece you picked in the live picture of your iPhone.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BrickSpot saves what you say about its lights, with pictures of the table, on your own NAS.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "BrickSpot looks for your bricks in the live picture of your iPhone. It saves no pictures.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -329,6 +329,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = local.brickspot;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRIP_STYLE = debugging;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "RELEASE $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -364,7 +365,6 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "WITHOUT_STORAGE $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -401,7 +401,6 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "WITHOUT_STORAGE $(inherited)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -489,10 +488,6 @@
 		B0000000000000000000A113 /* PieceFinder */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PieceFinder;
-		};
-		B0000000000000000000A114 /* Depot */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = Depot;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

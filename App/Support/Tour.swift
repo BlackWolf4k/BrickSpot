@@ -24,8 +24,13 @@ enum Tour {
         try? await Task.sleep(for: .seconds(0.6))
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return print("tour: no window") }
 
+        #if RELEASE
+        // Nothing is changed here, to see what the Release does by itself. Its test surrounding has to keep it away from the user's settings.
+        print("tell: window frame saved as “\(window.frameAutosaveName)”")
+        #else
         // The window comes back where the user left it, whatever happens to it here.
         window.setFrameAutosaveName("")
+        #endif
 
         func send(_ type: NSEvent.EventType) {
             let place = CGPoint(x: pointer.x * window.frame.width, y: (1 - pointer.y) * window.frame.height), onScreen = window.convertPoint(toScreen: place)
@@ -124,12 +129,35 @@ enum Tour {
                                "pointer", String(format: "%.3f %.3f", pointer.x, pointer.y), "over", canvas(in: window.contentView)?.beneath.map { $0.identity != nil ? "a drawing" : "a box" } ?? "nothing")
             case "wrong": model.correctTarget()
             case "away": model.look(for: nil)
+            // The same as the user does by closing the window; the app should end then
+            case "close":
+                print("tell: closing at", ProcessInfo.processInfo.systemUptime)
+                window.performClose(nil)
+                try? await Task.sleep(for: .seconds(5))
+                print("tour: still running 5 s after its window was closed")
+            // The window for choosing a file, and its Cancel button
+            case "choose": model.isChoosingFile = true
+            case "cancel":
+                let panels = NSApp.windows.flatMap { [$0] + $0.sheets }.compactMap { $0 as? NSOpenPanel }
+                print("tell: canceled", panels.count)
+                for p in panels { p.cancel(nil) }
+            case "windows": for w in NSApp.windows where w.isVisible { print("tell: window", w.identifier?.rawValue ?? "-", w.title, w.frame.size, "restorable", w.isRestorable, "frame saved as", w.frameAutosaveName) }
+            #if RELEASE
+            // An iPhone shows up, or walks away.
+            case "phone": model.spotter.camera.sources.hasPhone = number(1, or: 1) > 0
+            // Until the drawings of the open page can be used, or `read all`
+            case "read":
+                let start = ContinuousClock.now
+                while model.reader?.pointer == nil || (words.last == "all" ? model.reader?.unread.isEmpty == false : model.reader.map { $0.unread.contains($0.page) } ?? true) { try? await Task.sleep(for: .milliseconds(20)) }
+                print("settled: read", words.last == "all" ? "all" : "this page", "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])), "unread", model.reader?.unread.count ?? 0, model.reader.map { $0.title(ofPage: $0.page) } ?? "")
+            #else
             case "import": model.importAgain()
+            // With `-share here`: what a browser on this Mac has to open
+            case "share": print("tell: share", model.share.link, model.share.state, "guests", model.share.guestCount)
+            #endif
             // A manual that the user chooses, such as `bring /tmp/manual.pdf`
             case "bring": model.bring(URL(fileURLWithPath: words.dropFirst().joined(separator: " ")))
             case "about": Credits.showAbout()
-            // With `-share here`: what a browser on this Mac has to open
-            case "share": print("tell: share", model.share.link, model.share.state, "guests", model.share.guestCount)
             // The camera side: `source samples`, `find 4211043 2` as a step that needs two of them, `reach flashing`, `settle`, `tell`, `sample 1`, `rotate`
             case "source": if let s = model.spotter.camera.sources.all.first(where: { $0.id == words[1] || $0.name.lowercased().contains(words[1]) }) { model.spotter.choose(s) } else { print("tour: no source \(words[1])") }
             case "find": if let target = target(words[1], words.count > 2 ? Int(words[2]) : nil, in: model.reader) { model.look(for: target) } else { print("tour: no element \(words[1])") }
@@ -175,7 +203,6 @@ enum Tour {
                 if let menu = NSApp.mainMenu?.items.first?.submenu, let i = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) { menu.performActionForItem(at: i) } else { print("tour: no settings in the menu") }
                 try? await Task.sleep(for: .seconds(0.8))
                 for w in NSApp.windows where w.isVisible && w != window { print("tell: window", w.title, w.frame.size) }
-            case "calibrate": model.spotter.isCalibrating = number(1, or: 1) > 0
             case "capture": model.spotter.capture = Capture(size: PictureSize(width: Int(number(1, or: 1920)), height: Int(number(2, or: 1440))), framesPerSecond: number(3, or: 24))
             // `take 0`: the first lit piece disappears; `arm`: somebody reaches in; `sample 0` brings everything back
             case "take":
@@ -193,6 +220,8 @@ enum Tour {
             // The light changes: `light 0.7` makes light and dark differ less, `light 1.3` more
             case "light": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingFilter("CIGammaAdjust", parameters: ["inputPower": number(1, or: 0.7)]) }
             case "pause": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingGaussianBlur(sigma: 40) }
+            #if !RELEASE
+            case "calibrate": model.spotter.isCalibrating = number(1, or: 1) > 0
             // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back; `deny 0` rejects a light, `reject` the last piece
             case "double":
                 pointer = CGPoint(x: number(1, or: 0.5), y: number(2, or: 0.5))
@@ -223,6 +252,7 @@ enum Tour {
                 tell()
                 s.save()
                 while start.duration(to: .now) < .seconds(number(1, or: 5)) { tell(); try? await Task.sleep(for: .milliseconds(5)) }
+            #endif
             case "reject": model.spotter.rejectTaken()
             case "wait": try? await Task.sleep(for: .seconds(number(1, or: 0.5)))
             case "speed":

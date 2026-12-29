@@ -59,10 +59,16 @@ extension Spotter {
 
     /// What a click or two would do for the piece that is lit up; nothing if that is no use now.
     func hint(needed: Int, isPicked: Bool, _ wording: Wording) -> String? {
-        guard camera.state == .live, phase == .done, isKnown, isCalibrating || !isPicked, needed > takenCount else { return nil }
-        let isLit = lights.contains { $0.state != .taken }, twice = "Double-\(wording.click.lowercased())"
+        guard camera.state == .live, phase == .done, isKnown, needed > takenCount else { return nil }
+        let isLit = lights.contains { $0.state != .taken }
         if !isPicked { return !isLit && canLookCloser ? "\(wording.click) the piece, and the flash takes a closer look." : "\(wording.click) the piece to keep it lit." }
+        #if os(macOS) && !RELEASE
+        guard isCalibrating else { return nil }
+        let twice = "Double-\(wording.click.lowercased())"
         return isLit ? "\(twice) a light if it is right, \(wording.menu) it if it is wrong. \(twice) any brick that was missed. Then save the table." : "Can you see it? \(twice) it, and BrickSpot notes what it missed."
+        #else
+        return nil
+        #endif
     }
 
     /// What the doubtful lights may be instead, by their numbers in the manual, if there are no others.
@@ -87,13 +93,13 @@ extension Spotter {
     /// What keeps the table from being searched, or delays it.
     private var problem: StatusWords? {
         switch phase {
-        case .measuring: return .busy("Working out where the camera stands. This is only needed the first time.")
+        case .measuring: return .busy("Working out where the camera stands. This is only needed once.")
         case .dark: return .plain("eye.slash", "Too dark to see anything. Is the lens covered?")
         case .paused: return .plain("pause.circle", "The iPhone has paused its camera, so the picture stands still. Tap Resume on the iPhone, or lock it again.")
         case .empty: return .plain("questionmark.square.dashed", "No bricks in sight. Spread some on a white surface, with the camera about 30 cm above it and pointing straight down.")
         case .blind:
             #if os(macOS)
-            return .plain("shippingbox", "The part library is missing. BrickSpot has to stay in the folder that also holds “Library”.")
+            return .plain("shippingbox", "The part library is missing. A fresh copy of BrickSpot brings it back.")
             #else
             return .plain("shippingbox", "The part library is missing. Installing BrickSpot again brings it back.")
             #endif
@@ -131,6 +137,12 @@ extension PieceTarget {
 }
 
 extension Reader {
+    /// What of the open page cannot be used yet, while the rest of the manual is still being read.
+    var readingWords: StatusWords? {
+        guard pointer != nil else { return .busy("Reading the parts lists of the manual…") }
+        return unread.contains(page) ? .plain("book.pages", "The drawings on this page are still being read. The parts boxes work already.") : nil
+    }
+
     /// What to call a piece, and what to say besides.
     func tag(for hit: PiecePointer.Hit, _ wording: Wording) -> (title: String, detail: String) {
         element(of: hit).map { ($0.name, $0.number) } ?? ("One of \(hit.candidates.count) pieces", "\(wording.click) to choose")
