@@ -2,13 +2,19 @@ import AVFoundation
 import Depot
 import SwiftUI
 
-/// The window that ⌘, opens: how the camera works, and whether the user helps the search to get better.
+/// The settings that ⌘, opens: how the camera works, whether an iPad may be used too, and whether the user helps the search to get better.
 struct SettingsView: View {
     @Bindable var spotter: Spotter
+    #if os(macOS)
+    let share: WebShare
+    #endif
 
     var body: some View {
         Form {
             CameraSettings(spotter: spotter)
+            #if os(macOS)
+            ShareSettings(share: share)
+            #endif
             #if !WITHOUT_STORAGE
             Section {
                 Toggle(isOn: $spotter.isCalibrating) {
@@ -25,9 +31,11 @@ struct SettingsView: View {
             #endif
         }
         .formStyle(.grouped)
+        #if os(macOS)
         .scrollDisabled(true)
         .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
+        #endif
     }
 }
 
@@ -52,7 +60,7 @@ private struct CameraSettings: View {
             }
         } header: { Text("Camera") } footer: {
             Text(device == nil ? "Look through a camera to choose what it should do. The recorded samples always stay as they are."
-                 : "A larger picture tells small bricks apart better. With more frames, changes on the table are noticed sooner, but the Mac has more to do.")
+                 : "A larger picture tells small bricks apart better. With more frames, changes on the table are noticed sooner, but there is more to do for this \(ThisApp.device).")
         }
         .disabled(device == nil)
     }

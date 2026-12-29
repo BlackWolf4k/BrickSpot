@@ -34,6 +34,9 @@ final class Reader {
 
     struct Doubt: Equatable { var count = 0, hit: PiecePointer.Hit? }
 
+    /// Called when another page is open, or when its pieces have become known.
+    @ObservationIgnored var onPage: () -> Void = {}
+
     private var choices: [Int: Int] = [:]
     private var choicesKey: String?
 
@@ -48,6 +51,7 @@ final class Reader {
         choicesKey = "Choices \(index.source) \(index.version)"
         let saved: [String: Int] = Settings.value(choicesKey!) ?? [:]
         choices = Dictionary(uniqueKeysWithValues: saved.compactMap { k, v in Int(k).map { ($0, v) } })
+        onPage()
     }
 
     // MARK: Pages
@@ -60,6 +64,7 @@ final class Reader {
         page = next
         hover = nil
         Settings.set(page, for: Self.pageKey(url))
+        onPage()
     }
 
     func goToFirstStep() { if let p = firstBuildPage { show(page: p) } }

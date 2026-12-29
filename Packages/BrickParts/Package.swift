@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "BrickParts",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [.library(name: "BrickParts", targets: ["BrickParts"])],
     targets: [
         // Pixel loops are unusably slow without optimisation, so debug builds optimise this target too.

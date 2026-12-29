@@ -72,6 +72,7 @@ extension PartView {
     }
 }
 
+#if os(macOS)
 extension Diagnostics {
     /// Draws every part from its library shape the way the parts box shows it, and compares the two.
     public static func shapes(_ source: ManualSource, library folder: URL, to out: URL) {
@@ -160,3 +161,4 @@ extension Diagnostics {
         return sums.filter { $0.value.0 >= 12 }.map { "\($0.key.x) \($0.key.y) \($0.key.z) \(Float($0.value.1) / Float($0.value.0)) \($0.value.0)" }
     }
 }
+#endif

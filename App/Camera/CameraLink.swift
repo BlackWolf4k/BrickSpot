@@ -20,8 +20,12 @@ final class CameraLink {
     private(set) var feed: (any TableFeed)?
     /// Width of the live picture for a height of 1.
     private(set) var proportion: CGFloat = 4 / 3
-    /// Quarter turns, for whoever sits on another side of the table than the camera thinks.
-    private(set) var turns = 0
+    /// Quarter turns to the right, with which the live picture is shown.
+    var turns: Int { (chosenTurns + (sources.chosen?.kind == .iPad ? hold : 0)) % 4 }
+    /// Those that the user has chosen, for whoever sits on another side of the table than the camera thinks.
+    private var chosenTurns = 0
+    /// Those that the picture of an iPad's own camera needs because of the way the iPad is held.
+    var hold = 0
     /// How it stands above the table.
     @ObservationIgnored var stand: Stand?
     /// What the user wants of the live picture; it counts from the next time the camera is switched on.
@@ -61,7 +65,7 @@ final class CameraLink {
                 feed = sources.device(for: source).flatMap { try? LiveCamera(device: $0, capture: capture) }
             }
             opened = source.id
-            turns = Settings.value("Turns \(source.id)") ?? 0
+            chosenTurns = Settings.value("Turns \(source.id)") ?? 0
             stand = nil
             sampleNumber = 0
         }
@@ -116,8 +120,8 @@ final class CameraLink {
     @concurrent private static func isBlurred(_ p: Photo) async -> Bool { p.isBlurred }
 
     func turnPicture() {
-        turns = (turns + 1) % 4
-        if let id = opened { Settings.set(turns, for: "Turns \(id)") }
+        chosenTurns = (chosenTurns + 1) % 4
+        if let id = opened { Settings.set(chosenTurns, for: "Turns \(id)") }
     }
 
     // MARK: Recorded samples

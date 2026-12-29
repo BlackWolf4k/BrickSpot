@@ -1,4 +1,3 @@
-import AppKit
 import ManualKit
 import PieceFinder
 import SwiftUI
@@ -104,6 +103,9 @@ final class Spotter {
         didSet { Settings.set(isCalibrating, for: "Calibrate"); film() }
     }
 
+    /// Somebody looks at the table in a browser.
+    @ObservationIgnored var isShared = false
+
     /// The size of the live picture and its frame rate. A change switches the camera off and on again.
     var capture: Capture {
         get { camera.capture }
@@ -177,7 +179,7 @@ final class Spotter {
     init() {
         camera.sources.onChange = { [weak self] in self?.sourcesChanged() }
         Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification).map({ _ in }) { if self?.camera.state == .resting { self?.wake() } }
+            for await _ in NotificationCenter.default.notifications(named: ThisApp.comesForward).map({ _ in }) { if let self, camera.state == .resting || ThisApp.losesCamera && camera.state == .missing { wake() } }
         }
     }
 
@@ -562,7 +564,7 @@ final class Spotter {
     private func look(_ picture: Photo, isFlash: Bool, focal: Float?, room: Look? = nil, _ finder: Finder) async -> Look? {
         if camera.stand?.camera == nil {
             obstacle = .measuring
-            let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? 26)
+            let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? camera.feed?.equivalentFocal ?? 26)
             guard let new = await Self.survey(picture, isFlash, focal, nil, finder) else { return nil }
             camera.stand?.set(new)
         }
@@ -647,12 +649,13 @@ final class Spotter {
         if !Task.isCancelled, quiet > Capture.restsAfter || quiet > Capture.restsUnseenAfter && !isInView { close(for: .resting); work?.cancel() }
     }
 
-    /// Whether anybody can see the window. If not, nobody expects a flash.
+    /// Whether anybody can see the table on a screen. If not, nobody expects a flash.
     private var isInView: Bool {
-        #if DEBUG
+        if isShared { return true }
+        #if DEBUG && os(macOS)
         if Tour.isWanted { return true }
         #endif
-        return NSApp.occlusionState.contains(.visible)
+        return ThisApp.isInView
     }
 
     private func updateLights(_ changes: [Bool], isSettled: Bool, _ s: Seen) {

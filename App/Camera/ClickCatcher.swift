@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 /// Takes double-clicks and right-clicks with their exact place, which SwiftUI menus do not tell.
@@ -45,3 +46,4 @@ final class ClickView: NSView {
 
     @objc private func pick(_ entry: NSMenuItem) { (entry.representedObject as? ClickCatcher.Item)?.action() }
 }
+#endif

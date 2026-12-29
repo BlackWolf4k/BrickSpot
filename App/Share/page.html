@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BrickSpot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BrickSpot">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#121212">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/page.css">
+<script src="/page.js" defer></script>
+</head>
+<body>
+<!-- Served by BrickSpot on a Mac, for the browser of an iPad. page.js fills it with what the Mac says. -->
+<section id="manual" aria-label="Manual">
+  <div id="sheet">
+    <img id="print" alt="">
+    <svg id="marks" aria-hidden="true"><g id="kept"><path class="glow"/><path class="rim"/><path class="line"/></g><g id="pointed"><path class="glow"/><path class="rim"/><path class="line"/></g></svg>
+  </div>
+  <div id="tag" class="glass" hidden><b></b><span></span></div>
+  <div id="reading" hidden><b>Learning the pieces</b><span></span><progress max="1"></progress></div>
+  <nav id="slider" class="glass">
+    <button id="back" aria-label="Previous Page"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <span id="title"></span>
+    <input id="leaf" type="range" min="1" max="2" step="1" value="1" aria-label="Page">
+    <span id="count"></span>
+    <button id="forward" aria-label="Next Page"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  </nav>
+</section>
+<section id="table" aria-label="Table">
+  <header>
+    <button id="menu" class="round" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+    <span id="sample" hidden><button aria-label="Previous sample"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><span></span><button aria-label="Next sample"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></span>
+    <span class="space"></span>
+    <button id="save" class="pill" hidden></button>
+    <button id="source" class="pill"></button>
+  </header>
+  <div id="rest">
+    <div id="picture" aria-label="Live picture of the table">
+      <canvas id="live"></canvas>
+      <svg id="lights" aria-hidden="true"><path id="veil"/><g></g></svg>
+      <div id="sweep" hidden></div>
+      <div id="notice" hidden></div>
+      <div id="note" class="glass" hidden></div>
+    </div>
+    <div id="card" aria-live="polite"></div>
+  </div>
+</section>
+<div id="cover" hidden></div>
+<div id="away" hidden><div><b></b><p></p></div></div>
+</body>
+</html>

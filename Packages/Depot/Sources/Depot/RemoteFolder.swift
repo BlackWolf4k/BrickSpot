@@ -1,4 +1,4 @@
-#if !WITHOUT_STORAGE
+#if os(macOS) && !WITHOUT_STORAGE
 import Foundation
 
 /// A folder on another computer. Files go straight from memory to it and back, so nothing of them touches a disk of this Mac.

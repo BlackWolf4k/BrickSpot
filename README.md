@@ -61,6 +61,52 @@ The left half shows one page of the manual, the right half the live picture. As 
 - **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
 - **Calibrate** lets you say with clicks whether lights are right, wrong or missing. Without it, only the pieces you take count. What you say can be kept, with the pictures of that moment, so that the search can be improved with it. When you have gone through the lights and marked what was wrong or missed, save the table: tables you have checked yourself are what the search learns most from. See "What is collected".
 
+## On an iPad
+
+There are two ways. Both show the manual and the live picture, next to each other or one above the other, and you tap pieces instead of pointing at them.
+
+### In Safari, without a developer account
+
+The Mac does all the work, and the iPhone stays the camera. The iPad only opens a page that BrickSpot offers in your own network. Nothing has to be installed there, and neither an Apple developer account nor Developer Mode is needed.
+
+1. On the Mac, open the settings (⌘,) and tick "Use BrickSpot on an iPad".
+2. Point the iPad's camera at the code that shows up there, and open the link.
+3. For an icon of its own and the whole screen, tap Share in Safari and then "Add to Home Screen".
+
+- BrickSpot's window has to stay open on the Mac, and both have to be in the same Wi-Fi. The Mac stays awake as long as an iPad is connected.
+- If the iPad's screen goes dark while you build, choose a longer time in its own settings, under Display & Brightness > Auto-Lock.
+- Only those who have the code get in. "New Code" locks out everybody who has used the old one. The pictures are not encrypted on their way through your network.
+- macOS may ask whether BrickSpot may accept connections from the network. This is what for.
+- If the link does not open, put the IP address of the Mac in place of its name, and leave the rest as it is: `http://192.168.1.20:27425/#…`. The address is in System Settings > Wi-Fi > Details.
+- To open another manual or change the settings, go to the Mac.
+
+| To | Do this |
+|---|---|
+| light up a piece | tap it, or let a finger rest on it and move it about |
+| turn pages | swipe, tap at the left or right edge, or use the arrows and the slider |
+| zoom | pinch, and drag to move the page |
+| put a piece away | tap an empty spot |
+| say that a light is right or wrong | hold a finger on it* |
+| say that a brick was missed | double-tap the brick* |
+
+\* While Calibrate is on.
+
+### As an app of its own, with a developer account
+
+This one does everything on the iPad, without a Mac. An iPad cannot use an iPhone as its camera, so it needs a camera of its own above the table: mount the iPad 30 to 45 cm above the bricks, or connect a USB-C camera. It has neither the storage nor Calibrate, and it brings the parts library along, but no manual: open the PDF with it once, and it reads it.
+
+Apple lets an iPad only start apps that a paid developer account has signed. If they come through TestFlight, Developer Mode is not needed:
+
+1. In Xcode, sign in under Settings > Accounts. Your Team ID is at developer.apple.com, in the membership details of your account.
+2. Run `./build-ipad.sh ABCDE12345` with your Team ID. It makes `Versions/iPad/BrickSpot.ipa`.
+3. At appstoreconnect.apple.com, add an app with the bundle ID `local.brickspot.ipad`.
+4. Upload the file with Apple's app Transporter.
+5. In the app's TestFlight tab, add yourself as an internal tester. Then TestFlight on the iPad offers BrickSpot. After 90 days it needs a new upload.
+
+`./build-ipad.sh` without a number makes `Versions/iPad/BrickSpot (not signed).ipa`, for whoever wants to sign it in another way. An iPad does not take it like that.
+
+The app was tested in the simulator, which has no camera. The iPad's own camera with its flash, and the way through TestFlight, are still untried.
+
 ## How a piece is found
 
 1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about two seconds, is remembered, and is checked again in the background.
@@ -119,7 +165,8 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 - While Calibrate is on, every report comes with a clip: 9 seconds before it and 5 after. The film of the last 20 seconds is only kept in memory.
 - `gold` holds the tables you saved: the live picture, the last photo with flash if there is one, and a `.json` file with every mark, which says what lies where, what was missed and which lights were wrong. `…_marked.jpg` shows the marks in the picture, so that you can look through them. Saving takes no extra photo. These tables are never thrown away. To take one back, delete its files.
 - The rest is a ring: when it is full, the oldest files make room for new ones. A fifth of what `gold` leaves is for `reports`, the rest for `recordings`, so that long recordings never push out what you said.
-- If the NAS sleeps, the files wait in memory, and BrickSpot tries again. When you quit, it disappears at once, but only ends when everything is there, or after a minute.
+- If the NAS sleeps, the files wait in memory, and BrickSpot tries again. When you quit, it disappears at once, but only ends when everything is there, or after 25 seconds at most.
+- During that time, macOS may tell you that BrickSpot runs in the background. If you switch that off in System Settings > General > Login Items & Extensions, macOS ends BrickSpot whenever it has no visible window. Reports that have not arrived by then are lost.
 - The file is not part of the git repository.
 
 `swift run depottool ../../Config/storage.json` in `Packages/Depot` lists, fetches and removes files there.
@@ -141,11 +188,13 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 
 `./build-app.sh` builds the app anew and replaces `BrickSpot.app`. Quit BrickSpot first. `BrickSpot.xcodeproj` opens the project in Xcode.
 
+`./build-ipad.sh` builds the app for the iPad, see "On an iPad".
+
 `./build-app.sh 0.1` builds a version to keep or to pass on, here `Versions/0.1/BrickSpot.app`. It has no storage: the code that sends pictures and reports to another computer is not in it, and neither are "Calibrate" and the Save button. Version 0.1 is what the git tag `v0.1` holds. It still needs this project folder for the parts library and the manual.
 
 | Folder | Content |
 |---|---|
-| `App` | the window: manual, import popup, camera side |
+| `App` | the window: manual, import popup, camera side; `App/Share` offers it to an iPad's browser |
 | `Packages/ManualKit` | reads manuals and recognises pieces in drawings |
 | `Packages/PieceFinder` | finds pieces in camera pictures |
 | `Packages/BrickParts` | reads shapes from the parts library |
@@ -154,10 +203,11 @@ Without the file `Config/storage.json`, nothing is kept. With it, BrickSpot send
 | `Manuals` | the manuals |
 | `Samples` | pictures of the table, to try and test without a camera |
 | `Tools` | the script that trains the search, and one that moves working files to the other computer |
-| `Versions` | versions that were kept, such as 0.1 |
+| `Versions` | versions that were kept, such as 0.1, and the app for the iPad |
 | `Config` | app settings, and the certificate BrickSpot is signed with |
 
 - The project is a git repository on this Mac only. The app, the kept versions, the manuals, the downloads in `Library`, the certificate and the place of the storage are left out of it, see `.gitignore`.
+- Mac and iPad share nearly all of the code. What differs is in `App/Support/Platform.swift`, and in `MouseCanvas.swift` and `TouchCanvas.swift` next to `App/Manual/PageCanvas.swift`. The page for Safari is `App/Share/page.html` with its `page.css` and `page.js`.
 - `Config/signing.keychain-db` holds a certificate that is only for BrickSpot on this Mac. Thanks to it, macOS keeps the permissions after a new build. Without the file the app still builds, but macOS asks again.
 - Raise `ManualIndex.currentVersion` whenever the recognition of drawings changes. Saved results are then made anew.
 - Tests: `swift test` in each folder of `Packages`. Some of them use the manual, the library and the samples. See "What training and tests need".

@@ -25,7 +25,7 @@ struct ImportCard: View {
 
             VStack(spacing: 3) {
                 Text("Learning the pieces").font(.headline)
-                Text(detail)
+                Text(job.detail)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .contentTransition(.identity)
@@ -42,14 +42,6 @@ struct ImportCard: View {
         .background(.thickMaterial, in: .rect(cornerRadius: 32))
         .overlay { RoundedRectangle(cornerRadius: 32).strokeBorder(.white.opacity(0.18)) }
         .shadow(color: .black.opacity(0.35), radius: 36, y: 14)
-    }
-
-    private var detail: String {
-        switch job.stage {
-        case .readingPages: "Collecting the parts"
-        case .findingPieces: if let step = job.step, let count = job.stepCount { "Step \(step) of \(count)" } else { "Following the steps" }
-        case .saving: "Almost done"
-        }
     }
 
     private static let stageSize = CGSize(width: 300, height: 190)

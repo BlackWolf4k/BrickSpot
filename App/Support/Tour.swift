@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG && os(macOS)
 import AppKit
 import ManualKit
 import ScreenCaptureKit
@@ -125,6 +125,8 @@ enum Tour {
             case "wrong": model.correctTarget()
             case "away": model.look(for: nil)
             case "import": model.importAgain()
+            // With `-share here`: what a browser on this Mac has to open
+            case "share": print("tell: share", model.share.link, model.share.state, "guests", model.share.guestCount)
             // The camera side: `source samples`, `find 4211043 2` as a step that needs two of them, `reach flashing`, `settle`, `tell`, `sample 1`, `rotate`
             case "source": if let s = model.spotter.camera.sources.all.first(where: { $0.id == words[1] || $0.name.lowercased().contains(words[1]) }) { model.spotter.choose(s) } else { print("tour: no source \(words[1])") }
             case "find": if let target = target(words[1], words.count > 2 ? Int(words[2]) : nil, in: model.reader) { model.look(for: target) } else { print("tour: no element \(words[1])") }
@@ -271,9 +273,9 @@ enum Tour {
         return nil
     }
 
-    private static func canvas(in view: NSView?) -> PageCanvas? {
+    private static func canvas(in view: NSView?) -> MouseCanvas? {
         guard let view else { return nil }
-        return view as? PageCanvas ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        return view as? MouseCanvas ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
     }
 
     /// Saves the window together with its popovers; an app may photograph its own windows without permission.

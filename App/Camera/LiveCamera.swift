@@ -42,6 +42,14 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = false
         }
+        #if os(iOS)
+        // Everything gets the picture as the camera takes it, whatever way the iPad is held; only the view turns it.
+        for connection in [preview.connection, frames.connection(with: .video), photos.connection(with: .video)].compactMap({ $0 }) where connection.isVideoRotationAngleSupported(0) { connection.videoRotationAngle = 0 }
+        // The colours of bricks are known in sRGB.
+        session.automaticallyConfiguresCaptureDeviceForWideColor = false
+        // The app may share the screen with another one.
+        if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
+        #endif
         // The picture must hold still instead of following faces.
         AVCaptureDevice.centerStageControlMode = .app
         AVCaptureDevice.isCenterStageEnabled = false
@@ -54,6 +62,17 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
 
     var hasFlash: Bool { photos.supportedFlashModes.contains(.on) }
 
+    var equivalentFocal: Float? {
+        #if os(iOS)
+        // From how much the picture shows from left to right. A classic picture measures 43.27 mm across, and in a picture of 4 : 3 that is 5/4 of
+        // the width.
+        let angle = device.activeFormat.videoFieldOfView
+        return angle > 0 ? 43.27 * 0.4 / tan(angle * .pi / 360) : nil
+        #else
+        return nil
+        #endif
+    }
+
     var framesPerSecond: Double {
         let pause = device.activeVideoMinFrameDuration.seconds
         return pause > 0 ? 1 / pause : wanted.framesPerSecond
@@ -65,6 +84,9 @@ nonisolated final class LiveCamera: NSObject, TableFeed, @unchecked Sendable {
                 // The lock keeps the session from going back to a smaller picture.
                 if let best = device.format(for: wanted), (try? device.lockForConfiguration()) != nil {
                     device.activeFormat = best
+                    #if os(iOS)
+                    if best.supportedColorSpaces.contains(.sRGB) { device.activeColorSpace = .sRGB }
+                    #endif
                     if best.takes(wanted.framesPerSecond) { device.activeVideoMinFrameDuration = CMTime(seconds: 1 / wanted.framesPerSecond, preferredTimescale: 60_000) }
                     session.startRunning()
                     device.unlockForConfiguration()
@@ -138,15 +160,25 @@ nonisolated extension AVCaptureDevice {
     /// The largest picture within the limits, or the smallest one if all are larger; with the format that takes just enough frames.
     func format(for wanted: Capture) -> Format? {
         let sizes = pictureSizes, size = sizes.first { $0.width <= wanted.size.width && $0.height <= wanted.size.height } ?? sizes.last
-        let all = formats.filter { $0.size == size }.sorted { $0.mostFrames < $1.mostFrames }
+        let all = plainFormats.filter { $0.size == size }.sorted { $0.mostFrames < $1.mostFrames }
         return all.first { $0.takes(wanted.framesPerSecond) } ?? all.last
     }
 
     /// The sizes that its live picture can have, the largest first.
-    var pictureSizes: [PictureSize] { Set(formats.map(\.size)).sorted { ($0.width * $0.height, $0.width) > ($1.width * $1.height, $1.width) } }
+    var pictureSizes: [PictureSize] { Set(plainFormats.map(\.size)).sorted { ($0.width * $0.height, $0.width) > ($1.width * $1.height, $1.width) } }
 
     /// Whether it can take so many frames a second with a picture of that size.
-    func takes(_ framesPerSecond: Double, at size: PictureSize) -> Bool { formats.contains { $0.size == size && $0.takes(framesPerSecond) } }
+    func takes(_ framesPerSecond: Double, at size: PictureSize) -> Bool { plainFormats.contains { $0.size == size && $0.takes(framesPerSecond) } }
+
+    /// The formats with 8 bits for each colour. An iPad also has some for films with more, whose colours would have to be translated.
+    private var plainFormats: [Format] {
+        #if os(macOS)
+        return formats
+        #else
+        let plain = formats.filter { [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange].contains($0.formatDescription.mediaSubType.rawValue) }
+        return plain.isEmpty ? formats : plain
+        #endif
+    }
 }
 
 nonisolated extension AVCaptureDevice.Format {

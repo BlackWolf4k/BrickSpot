@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "PieceFinder",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "PieceFinder", targets: ["PieceFinder"]),
         .executable(name: "findtool", targets: ["findtool"]),

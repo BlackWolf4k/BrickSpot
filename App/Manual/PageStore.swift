@@ -1,5 +1,5 @@
-import AppKit
 import CoreGraphics
+import Foundation
 
 /// Paints manual pages in the background and keeps the recent ones.
 nonisolated final class PageStore: @unchecked Sendable {

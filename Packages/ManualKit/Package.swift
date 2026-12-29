@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ManualKit",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "ManualKit", targets: ["ManualKit"]),
         .executable(name: "manualtool", targets: ["manualtool"]),

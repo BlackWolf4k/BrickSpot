@@ -1,6 +1,5 @@
-import AppKit
 import Depot
-import Foundation
+import SwiftUI
 
 /// Where everything the app collects goes: a folder on another computer, such as a NAS, that `Config/storage.json` names. It goes there straight
 /// from memory. Without that file, nothing is kept.
@@ -26,13 +25,15 @@ nonisolated enum Storage {
     }
 }
 
+#if os(macOS)
 /// Lets nothing get lost when the app quits: it disappears at once, but only ends when everything it has collected is where it belongs.
 final class Goodbye: NSObject, NSApplicationDelegate {
     /// Switches off whatever must not go on unseen, and returns what still has to be handed over.
     var onQuit: () -> Task<Void, Never>? = { nil }
 
-    /// Nobody can see the app while it waits, so that must not take forever.
-    private nonisolated static let patience = Duration.seconds(60)
+    /// Nobody can see the app while it waits, so that must not take long. After half a minute, macOS tells the user that it goes on in the background,
+    /// or ends it.
+    private nonisolated static let patience = Duration.seconds(25)
     private var isOver = false
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
@@ -54,6 +55,8 @@ final class Goodbye: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    func applicationWillTerminate(_ notification: Notification) { Depot.hangUp() }
+
     private nonisolated func end(_ app: NSApplication) {
         RunLoop.main.perform(inModes: [.common, .modalPanel]) {
             MainActor.assumeIsolated {
@@ -64,3 +67,4 @@ final class Goodbye: NSObject, NSApplicationDelegate {
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }
+#endif

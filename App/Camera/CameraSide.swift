@@ -14,6 +14,9 @@ struct CameraSide: View {
                 let layout = plan.isBeside ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 VStack(spacing: 0) {
                     HStack {
+                        #if os(iOS)
+                        ManualMenu()
+                        #endif
                         if let sample = camera.sample { SampleSwitch(spotter: spotter, number: sample.number, count: sample.count) }
                         Spacer()
                         if spotter.isCalibrating { SaveButton(spotter: spotter) }
@@ -38,7 +41,7 @@ struct CameraSide: View {
 /// Divides the camera's side of the window. Nothing lies on the live picture, because it could hide the piece: the buttons have a bar of their
 /// own above it, and the card goes below or beside it, wherever that leaves the picture larger.
 private struct Plan {
-    static let margin: CGFloat = 12, bar: CGFloat = 46
+    static let margin: CGFloat = 12, bar: CGFloat = ThisApp.hasWindowFrame ? 46 : 62
     let isBeside: Bool
     let picture: CGSize, card: CGSize
 
@@ -67,12 +70,14 @@ private struct TablePicture: View {
                 if let feed = camera.feed {
                     LivePreview(layer: feed.layer, turns: camera.turns)
                     LightsView(lights: spotter.lights, picture: turned, isSearching: camera.state == .live && spotter.phase.isSearching)
+                    #if os(macOS)
                     if spotter.isCalibrating {
                         ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
                             guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
                             return [ClickCatcher.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, ClickCatcher.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
                         }
                     }
+                    #endif
                 }
                 CameraNotice(spotter: spotter)
             }
@@ -91,7 +96,7 @@ private struct SaveButton: View {
 
     var body: some View {
         // Marks that are not saved yet should catch the eye.
-        if spotter.canSave, spotter.markCount > 0 { button.buttonStyle(.glassProminent).tint(Theme.highlight) } else { button.buttonStyle(.glass) }
+        if spotter.canSave, spotter.markCount > 0 { button.glassButton(isProminent: true).tint(Theme.highlight) } else { button.glassButton() }
     }
 
     private var button: some View {
@@ -150,33 +155,29 @@ private struct CameraNotice: View {
     var body: some View {
         let camera = spotter.camera
         VStack(spacing: 14) {
+            if let words = spotter.cameraWords {
+                if words.kind == .busy { ProgressView() } else { Image(systemName: words.symbol).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary) }
+                Text(words.text).foregroundStyle(words.kind == .busy ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
+            }
             switch camera.state {
-            case .waking:
-                ProgressView()
-                Text("Waking up the camera…").foregroundStyle(.secondary)
             case .missing:
-                note("iphone.slash", "\(camera.sources.rememberedName) isn't connected. Keep the iPhone nearby, with Wi-Fi and Bluetooth on. The picture appears by itself.")
-                Button("Try Again") { spotter.wake() }.buttonStyle(.glass)
+                Button("Try Again") { spotter.wake() }.glassButton()
                 ForEach(camera.sources.all.filter { $0 != camera.sources.chosen }) { source in
-                    Button { spotter.choose(source) } label: { Label(source.name, systemImage: source.symbol) }.buttonStyle(.link)
+                    Button { spotter.choose(source) } label: { Label(source.name, systemImage: source.symbol) }.linkButton()
                 }
             case .refused:
-                note("lock", "macOS keeps the camera from BrickSpot. You can allow it in System Settings, under Privacy & Security.")
+                #if os(macOS)
                 Link("Open System Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
-            case .resting:
-                note("moon.zzz", "The camera is resting, because nothing has happened for a while.")
-                Button("Wake It Up") { spotter.wake() }.buttonStyle(.glassProminent)
-            case .choosing, .live: EmptyView()
+                #else
+                Link("Open Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                #endif
+            case .resting: Button("Wake It Up") { spotter.wake() }.glassButton(isProminent: true)
+            case .choosing, .waking, .live: EmptyView()
             }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 380)
         .padding(20)
-    }
-
-    @ViewBuilder private func note(_ symbol: String, _ text: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-        Text(text).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -194,12 +195,12 @@ private struct NoteBubble: View {
             case .wrong: Label("Noted as wrong", systemImage: "xmark")
             default: Label("Noted as right", systemImage: "checkmark")
             }
-            Button("Undo", action: withdraw).buttonStyle(.link).foregroundStyle(Theme.highlight)
+            Button("Undo", action: withdraw).linkButton().foregroundStyle(Theme.highlight)
         }
         .fontWeight(.medium)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
+        .glass(in: .capsule)
         .fixedSize()
         .frame(width: 0, height: 0, alignment: isAbove ? .bottom : .top)
         .position(x: min(max(place.x, 120), room.width - 120), y: isAbove ? place.y - 34 : place.y + 34)

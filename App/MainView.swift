@@ -10,41 +10,52 @@ struct MainView: View {
         ZStack {
             if let reader = model.reader {
                 GeometryReader { window in
-                    let page = reader.pages.pageSize
-                    HStack(spacing: 0) {
+                    let halves = Halves(window: window.size, page: reader.pages.pageSize), layout = halves.isTall ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    layout {
                         ManualSide(reader: reader)
                             .id(ObjectIdentifier(reader))
                             .overlay {
                                 if let job = model.job { ImportCard(job: job) { model.cancelImport() }.transition(.scale(scale: 0.92).combined(with: .opacity)) }
                             }
-                            // As high as the window, unless that leaves too little for the camera.
-                            .frame(width: (min(window.size.height * page.width / page.height, window.size.width * 0.525)).rounded())
+                            .frame(width: halves.manual.width, height: halves.manual.height)
                             // Names of long pieces may reach over the edge.
                             .zIndex(1)
                         CameraSide()
                     }
                 }
-                // The page is another one, or its pieces have become known.
-                .onChange(of: [reader.page, reader.needs?.count ?? -1], initial: true) { model.pageChanged() }
             } else {
                 WelcomeView().opacity(model.isStarting ? 0 : 1)
             }
         }
         .ignoresSafeArea()
         .task { await model.openLastManual() }
-        #if DEBUG
+        #if DEBUG && os(macOS)
         .task { if Tour.isWanted { await Tour.run(model) } }
         #endif
         .dropDestination(for: URL.self) { files, _ in
             guard let file = files.first else { return false }
-            model.open(file)
+            model.bring(file)
             return true
         }
         .fileImporter(isPresented: $model.isChoosingFile, allowedContentTypes: [.pdf]) { result in
-            if case .success(let file) = result { model.open(file) }
+            if case .success(let file) = result { model.bring(file) }
         }
         .alert("The manual could not be read", isPresented: Binding { model.problem != nil } set: { if !$0 { model.dismissProblem() } }) {
         } message: { Text(model.problem ?? "") }
+    }
+}
+
+/// Divides the window between the manual and the camera.
+private struct Halves {
+    /// The camera is below the manual instead of beside it.
+    let isTall: Bool
+    let manual: CGSize
+
+    init(window: CGSize, page: CGSize) {
+        isTall = ThisApp.canBeHeldUpright && window.height > window.width
+        // As large as the window allows, unless that leaves too little for the camera.
+        manual = isTall ? CGSize(width: window.width, height: min(window.width * page.height / page.width + PageSlider.height, window.height * 0.525).rounded())
+            : CGSize(width: min(window.height * page.width / page.height, window.width * 0.525).rounded(), height: window.height)
     }
 }
 
@@ -60,8 +71,8 @@ private struct WelcomeView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             HStack(spacing: 12) {
-                Button("Choose PDF…") { model.isChoosingFile = true }.buttonStyle(.glassProminent)
-                Link("Find a manual", destination: URL(string: "https://www.lego.com/service/building-instructions")!).buttonStyle(.glass)
+                Button("Choose PDF…") { model.isChoosingFile = true }.glassButton(isProminent: true)
+                Link("Find a manual", destination: URL(string: "https://www.lego.com/service/building-instructions")!).glassButton()
             }
             .controlSize(.large)
         }

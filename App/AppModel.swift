@@ -12,18 +12,39 @@ final class AppModel {
     /// The piece that the pointer rests on, which is lit up for that long; all that it may be if the manual does not tell for sure.
     private(set) var pointed: [PieceTarget] = []
     let spotter = Spotter()
+    #if os(macOS)
+    /// For an iPad's browser.
+    let share = WebShare()
+    #endif
     /// Until it is known which manual to show.
     private(set) var isStarting = true
     var isChoosingFile = false
+    #if os(iOS)
+    /// A Mac has a window of its own for them.
+    var showsSettings = false
+    #endif
 
     private static let lastManual = "LastManual"
 
     /// Picks up where the user left off, or the manual that lies in the `Manuals` folder.
     func openLastManual() async {
-        let known = [Settings.argument("manual"), Settings.value(Self.lastManual)].compactMap { $0.map { URL(fileURLWithPath: $0) } }
+        let known = [Settings.argument("manual"), Settings.value(Self.lastManual)].compactMap { $0.map(ProjectFolder.file) }
         let url = await Self.manual(known: known)
         isStarting = false
         if reader == nil, let url { open(url) }
+        #if os(macOS)
+        share.open(for: self)
+        #endif
+    }
+
+    /// Opens a manual that the user has chosen somewhere.
+    func bring(_ file: URL) {
+        #if os(macOS)
+        open(file)
+        #else
+        guard file.pathExtension.lowercased() == "pdf" else { return open(file) }
+        Task { do { open(try await ProjectFolder.keep(file)) } catch { problem = error.localizedDescription } }
+        #endif
     }
 
     func open(_ url: URL) {
@@ -36,7 +57,9 @@ final class AppModel {
         look(for: nil)
         problem = nil
         let reader = Reader(url: url, pages: pages)
+        reader.onPage = { [weak self, weak reader] in if let self, self.reader === reader { pageChanged() } }
         self.reader = reader
+        pageChanged()
         Settings.set(url.path, for: Self.lastManual)
         // Pages can be read right away; the pieces follow as soon as the index is loaded or made.
         Task {
@@ -80,7 +103,7 @@ final class AppModel {
     }
 
     /// The table is searched for whatever the open page needs, before anybody asks.
-    func pageChanged() {
+    private func pageChanged() {
         point(at: nil)
         if let target, target.hit.page != reader?.page { look(for: nil) }
         spotter.expect(reader?.needs ?? [])
@@ -89,8 +112,8 @@ final class AppModel {
     // MARK: Details
 
     private func use(_ index: ManualIndex, in reader: Reader) {
-        reader.use(index)
         if self.reader === reader { spotter.prepare(index.elements) }
+        reader.use(index)
     }
 
     private func startImport(of reader: Reader) {

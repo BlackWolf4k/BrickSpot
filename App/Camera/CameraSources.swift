@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A camera that can look at the table, or the recorded samples of one.
 struct CameraSource: Identifiable, Hashable {
-    enum Kind { case iPhone, connected, builtIn, samples }
+    enum Kind { case iPhone, iPad, connected, builtIn, samples }
 
     let id: String
     let name: String
@@ -14,6 +14,7 @@ struct CameraSource: Identifiable, Hashable {
     var symbol: String {
         switch kind {
         case .iPhone: "iphone.gen3"
+        case .iPad: "ipad.landscape"
         case .connected: "web.camera"
         case .builtIn: "macbook"
         case .samples: "photo.stack"
@@ -23,7 +24,7 @@ struct CameraSource: Identifiable, Hashable {
     /// One line to help choosing.
     var hint: String {
         switch kind {
-        case .iPhone: "Best choice: a sharp picture, and a flash"
+        case .iPhone, .iPad: "Best choice: a sharp picture, and a flash"
         case .connected: "Works if it looks straight down at the table"
         case .builtIn: "Looks at you rather than at the table"
         case .samples: "Pictures of bricks, to try it without a camera"
@@ -40,6 +41,11 @@ final class CameraSources {
     @ObservationIgnored var onChange: () -> Void = {}
 
     private static let idKey = "Camera", nameKey = "CameraName"
+    #if os(macOS)
+    private static let types: [AVCaptureDevice.DeviceType] = [.continuityCamera, .external, .builtInWideAngleCamera]
+    #else
+    private static let types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external]
+    #endif
     @ObservationIgnored private var discovery: AVCaptureDevice.DiscoverySession?
     @ObservationIgnored private var watchers: [Task<Void, Never>] = []
     private let hasSamples = !ProjectFolder.places("Samples").allSatisfy { ((try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? []).isEmpty }
@@ -52,7 +58,7 @@ final class CameraSources {
     /// Starts looking for cameras; an iPhone takes a moment to show up.
     func open() {
         guard discovery == nil else { return refresh() }
-        discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.continuityCamera, .external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified)
+        discovery = AVCaptureDevice.DiscoverySession(deviceTypes: Self.types, mediaType: .video, position: .unspecified)
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             watchers.append(Task { [weak self] in
                 for await _ in NotificationCenter.default.notifications(named: name).map({ _ in }) {
@@ -73,10 +79,16 @@ final class CameraSources {
     func device(for source: CameraSource) -> AVCaptureDevice? { discovery?.devices.first { $0.uniqueID == source.id } }
 
     private func refresh() {
+        #if os(macOS)
         // The desk view is computed from the edge of a wide lens, too blurry to tell small parts apart.
         let devices = (discovery?.devices ?? []).filter { $0.deviceType != .deskViewCamera && !$0.localizedName.contains("Desk View") }
         all = devices.map { d in CameraSource(id: d.uniqueID, name: d.localizedName, kind: d.isContinuityCamera ? .iPhone : d.deviceType == .builtInWideAngleCamera ? .builtIn : .connected) }
-        let order: [CameraSource.Kind] = [.iPhone, .connected, .builtIn]
+        #else
+        // The camera above the screen looks at people.
+        let devices = (discovery?.devices ?? []).filter { $0.position != .front }
+        all = devices.map { d in d.deviceType == .builtInWideAngleCamera ? CameraSource(id: d.uniqueID, name: "This iPad", kind: .iPad) : CameraSource(id: d.uniqueID, name: d.localizedName, kind: .connected) }
+        #endif
+        let order: [CameraSource.Kind] = [.iPhone, .iPad, .connected, .builtIn]
         all.sort { (order.firstIndex(of: $0.kind)!, $0.name) < (order.firstIndex(of: $1.kind)!, $1.name) }
         if hasSamples { all.append(.samples) }
         // The same iPhone may come back under another number.

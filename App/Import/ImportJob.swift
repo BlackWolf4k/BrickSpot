@@ -15,6 +15,15 @@ final class ImportJob {
 
     init(url: URL) { self.url = url }
 
+    /// How far it has come, in words.
+    var detail: String {
+        switch stage {
+        case .readingPages: "Collecting the parts"
+        case .findingPieces: if let step, let stepCount { "Step \(step) of \(stepCount)" } else { "Following the steps" }
+        case .saving: "Almost done"
+        }
+    }
+
     func run() async throws -> ManualIndex {
         // Keep going at full speed when the user looks at something else in the meantime.
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Reading a manual")

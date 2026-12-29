@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import BrickParts
 import ImageIO
@@ -840,3 +841,4 @@ extension Diagnostics {
         for (name, n) in bad.sorted(by: { ($0.value, $0.key) > ($1.value, $1.key) }).prefix(12) { print("  \(n)× \(name)") }
     }
 }
+#endif

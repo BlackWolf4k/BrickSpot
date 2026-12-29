@@ -2,13 +2,16 @@ import SwiftUI
 
 @main
 struct BrickSpotApp: App {
+    #if os(macOS)
     @NSApplicationDelegateAdaptor private var goodbye: Goodbye
+    #endif
     @State private var model = AppModel()
 
-    #if DEBUG
+    #if DEBUG && os(macOS)
     init() { Tour.stayInBackground() }
     #endif
 
+    #if os(macOS)
     var body: some Scene {
         Window("Manual", id: "manual") {
             #if DEBUG
@@ -20,16 +23,39 @@ struct BrickSpotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 660)
         .commands { ManualCommands(model: model) }
-        SwiftUI.Settings { SettingsView(spotter: model.spotter) }
+        SwiftUI.Settings { SettingsView(spotter: model.spotter, share: model.share) }
     }
+    #else
+    var body: some Scene {
+        WindowGroup { window }.commands { ManualCommands(model: model) }
+    }
+    #endif
 }
 
 extension BrickSpotApp {
     private var window: some View {
         MainView()
             .environment(model)
+            #if os(macOS)
             .frame(minWidth: 760, minHeight: 380)
             .onAppear { goodbye.onQuit = { model.spotter.stop() } }
+            #else
+            .statusBarHidden()
+            .persistentSystemOverlays(.hidden)
+            .background { HoldWatcher { model.spotter.camera.hold = $0 } }
+            // The screen stays on while the camera looks at the table or a manual is read.
+            .onChange(of: model.job != nil || model.spotter.camera.state == .live, initial: true) { UIApplication.shared.isIdleTimerDisabled = $1 }
+            // "Open in BrickSpot", from another app
+            .onOpenURL { model.bring($0) }
+            .sheet(isPresented: $model.showsSettings) {
+                NavigationStack {
+                    SettingsView(spotter: model.spotter)
+                        .navigationTitle("Settings")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.showsSettings = false } } }
+                }
+            }
+            #endif
     }
 }
 
@@ -45,6 +71,12 @@ struct ManualCommands: Commands {
             Button("Read Manual Again") { model.importAgain() }
                 .disabled(model.reader == nil || model.job != nil)
         }
+        #if os(iOS)
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { model.showsSettings = true }
+                .keyboardShortcut(",")
+        }
+        #endif
         CommandGroup(before: .toolbar) {
             Button("Zoom In") { reader?.zoom(by: 1.5) }
                 .keyboardShortcut("+")

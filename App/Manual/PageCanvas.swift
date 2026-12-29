@@ -1,9 +1,9 @@
-import AppKit
 import ManualKit
+import QuartzCore
 import SwiftUI
 
 /// One page of the manual, as large as its side of the window allows, with the piece under the pointer lit up.
-struct PageView: NSViewRepresentable {
+struct PageView {
     let reader: Reader
     /// The piece the camera is looking for, which stays lit.
     let picked: PiecePointer.Hit?
@@ -12,9 +12,7 @@ struct PageView: NSViewRepresentable {
     /// The pointer has come to rest on a piece, or has left it.
     let point: (PiecePointer.Hit?) -> Void
 
-    func makeNSView(context: Context) -> PageCanvas { PageCanvas(reader: reader, onPick: pick, onPoint: point) }
-
-    func updateNSView(_ canvas: PageCanvas, context: Context) {
+    func update(_ canvas: PageCanvas) {
         canvas.show(page: reader.page)
         canvas.keepLit(picked)
         canvas.obey(reader.zoomRequest)
@@ -22,9 +20,11 @@ struct PageView: NSViewRepresentable {
     }
 }
 
-final class PageCanvas: NSView {
-    private let reader: Reader
-    private let onPick: (PieceTarget?) -> Void
+/// What the page looks like and which piece is where, whatever people point with: `MouseCanvas` adds the mouse of a Mac, and `TouchCanvas` the
+/// fingers on an iPad. Points in the view count from its bottom left corner, like those on the pages.
+class PageCanvas: PlatformView {
+    let reader: Reader
+    let onPick: (PieceTarget?) -> Void
     private let onPoint: (PiecePointer.Hit?) -> Void
 
     /// Everything that moves and zooms together, laid out in page points.
@@ -35,29 +35,25 @@ final class PageCanvas: NSView {
     private let keeper = PieceMark(fill: 0.3)
     /// The page that is being turned.
     private var turning: (layer: CALayer, landing: CGImage)?
+    private weak var ground: CALayer?
 
     private var shown = 0
-    private var zoom: CGFloat = 1
+    private(set) var zoom: CGFloat = 1
     /// The point of the page in the middle of the view.
     private var focus = CGPoint.zero
-    private var hit: PiecePointer.Hit?
-    private var kept: PiecePointer.Hit?
-    private var pressed: CGPoint?
-    private var isDragging = false
-    private var swiped: CGFloat = 0
-    private var hasSwiped = false
-    private var lastWheelTurn = Date.distantPast
+    /// The piece that is pointed at.
+    private(set) var hit: PiecePointer.Hit?
+    /// The one that stays lit.
+    private(set) var kept: PiecePointer.Hit?
     private var obeyed = Reader.ZoomRequest()
     private var settled = Reader.Doubt()
     private var tagging: Task<Void, Never>?
     private var pointing: Task<Void, Never>?
     private var sharpening: Task<Void, Never>?
-    /// The question which part a piece is, for as long as it is open.
-    private var chooser: NSPopover?
     /// Where the pointer was when the last question was closed, and when that was, in the time of events.
-    private var closing = (place: CGPoint.zero, time: TimeInterval.zero)
+    private(set) var closing = (place: CGPoint.zero, time: TimeInterval.zero)
     /// The question was answered, and the pointer still is where the answer was. Nobody has pointed at what lies underneath.
-    private var isParked = false
+    var isParked = false
     #if DEBUG
     /// Where the pointer is said to be while a script drives the app.
     var feigned: CGPoint?
@@ -70,10 +66,8 @@ final class PageCanvas: NSView {
         self.onPick = onPick
         self.onPoint = onPoint
         super.init(frame: .zero)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .never
-        layer?.masksToBounds = true
-
+        let ground = makeGround()
+        self.ground = ground
         sheet.anchorPoint = .zero
         sheet.bounds = CGRect(origin: .zero, size: size)
         // Gives turning pages depth.
@@ -82,60 +76,64 @@ final class PageCanvas: NSView {
         print.contentsGravity = .resize
         print.minificationFilter = .trilinear
         for l in [print, keeper.layer, mark.layer] { sheet.addSublayer(l) }
-        layer?.addSublayer(sheet)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.image)
+        ground.addSublayer(sheet)
         reader.pages.paintThumbnails(around: reader.page)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    override var acceptsFirstResponder: Bool { true }
-    override var isOpaque: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // MARK: What a Mac and an iPad do in their own ways
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
-        window?.isMovableByWindowBackground = false
-        sharpen()
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        sharpen()
-    }
-
-    override func layout() {
-        super.layout()
-        place()
-        sharpen(after: 0.12)
-    }
+    /// The layer that everything lies on. Its points count from the bottom left corner.
+    func makeGround() -> CALayer { fatalError("Every kind of canvas has its own") }
+    /// Pixels per point.
+    var pixels: CGFloat { 2 }
+    /// Where the pointer is, also if that is beside the view.
+    var mouse: CGPoint { CGPoint(x: -1, y: -1) }
+    var reducesMotion: Bool { false }
+    /// Is kept free at the bottom, for the page slider.
+    var foot: CGFloat { 0 }
+    func setCursor() {}
+    func describe(_ text: String) {}
+    /// Whether the user is being asked which part a piece is.
+    var isAsking: Bool { false }
+    /// Puts the question next to a piece.
+    func open(_ question: ChooserView, at piece: CGRect) {}
+    /// Takes it away. Whenever it is gone, whoever did that, `endQuestion` has to be called.
+    func closeQuestion() {}
 
     // MARK: Geometry
 
-    private var pixels: CGFloat { window?.backingScaleFactor ?? 2 }
+    /// Where the page may be.
+    private var room: CGRect { CGRect(x: 0, y: foot, width: bounds.width, height: max(1, bounds.height - foot)) }
 
     /// View points per page point. A whole number of pixels per page keeps lines crisp.
-    private var scale: CGFloat {
-        let fit = min(bounds.width / size.width, bounds.height / size.height)
+    var scale: CGFloat {
+        let fit = min(room.width / size.width, room.height / size.height)
         return max(1, (size.width * fit * zoom * pixels).rounded(.down)) / (size.width * pixels)
     }
 
     /// Applies zoom and position, keeping the page inside the view.
-    private func place(animated: Bool = false) {
+    func place(animated: Bool = false) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let k = scale, room = CGSize(width: bounds.width / k, height: bounds.height / k)
+        let k = scale, room = room
         func settle(_ v: CGFloat, _ length: CGFloat, _ room: CGFloat) -> CGFloat { room >= length - 0.5 ? length / 2 : min(max(v, room / 2), length - room / 2) }
-        focus = CGPoint(x: settle(focus.x, size.width, room.width), y: settle(focus.y, size.height, room.height))
+        focus = CGPoint(x: settle(focus.x, size.width, room.width / k), y: settle(focus.y, size.height, room.height / k))
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.22)
         sheet.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
-        sheet.position = CGPoint(x: ((bounds.midX - focus.x * k) * pixels).rounded() / pixels, y: ((bounds.midY - focus.y * k) * pixels).rounded() / pixels)
+        sheet.position = CGPoint(x: ((room.midX - focus.x * k) * pixels).rounded() / pixels, y: ((room.midY - focus.y * k) * pixels).rounded() / pixels)
         mark.scale = k
         keeper.scale = k
         CATransaction.commit()
+    }
+
+    /// Moves a page that is larger than the view.
+    func move(by d: CGSize) {
+        focus.x -= d.width / scale
+        focus.y -= d.height / scale
+        place()
     }
 
     private func sheetPoint(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - sheet.position.x) / scale, y: (p.y - sheet.position.y) / scale) }
@@ -150,15 +148,15 @@ final class PageCanvas: NSView {
 
     func show(page number: Int) {
         guard number != shown else { return }
-        chooser?.close()
+        closeQuestion()
         land()
         let old = shown
         shown = number
         clearHit()
         keepLit(nil)
-        setAccessibilityLabel("Manual, \(reader.title(ofPage: number))")
+        describe("Manual, \(reader.title(ofPage: number))")
 
-        if old > 0, abs(number - old) == 1, zoom == 1, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let next = best(number)?.image, print.contents != nil {
+        if old > 0, abs(number - old) == 1, zoom == 1, window != nil, !reducesMotion, let next = best(number)?.image, print.contents != nil {
             turn(forward: number > old, to: next)
         } else {
             CATransaction.begin()
@@ -177,7 +175,7 @@ final class PageCanvas: NSView {
     private func best(_ number: Int) -> PageStore.Painted? { reader.pages.ready(number, width: pixelWidth) ?? reader.pages.thumbnail(number) }
 
     /// Paints the open page at screen resolution, then the ones next to it, so that turning a page never waits.
-    private func sharpen(after delay: Double = 0) {
+    func sharpen(after delay: Double = 0) {
         sharpening?.cancel()
         guard shown > 0, bounds.width > 0 else { return }
         sharpening = Task { [weak self] in
@@ -202,7 +200,7 @@ final class PageCanvas: NSView {
         guard let color = best(shown)?.edge else { return }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
-        layer?.backgroundColor = color
+        ground?.backgroundColor = color
         CATransaction.commit()
     }
 
@@ -267,101 +265,28 @@ final class PageCanvas: NSView {
     func obey(_ request: Reader.ZoomRequest) {
         guard request != obeyed else { return }
         obeyed = request
-        zoom(to: request.factor == 0 ? 1 : zoom * request.factor, around: CGPoint(x: bounds.midX, y: bounds.midY), animated: true)
+        zoom(to: request.factor == 0 ? 1 : zoom * request.factor, around: CGPoint(x: room.midX, y: room.midY), animated: true)
     }
 
-    private func zoom(to wanted: CGFloat, around p: CGPoint, animated: Bool = false) {
+    func zoom(to wanted: CGFloat, around p: CGPoint, animated: Bool = false) {
         let fixed = sheetPoint(p)
         zoom = min(max(wanted, 1), 7)
         if zoom < 1.02 { zoom = 1 }
         let k = scale
-        focus = CGPoint(x: fixed.x - (p.x - bounds.midX) / k, y: fixed.y - (p.y - bounds.midY) / k)
+        focus = CGPoint(x: fixed.x - (p.x - room.midX) / k, y: fixed.y - (p.y - room.midY) / k)
         place(animated: animated)
         sharpen(after: 0.12)
         updateTag()
     }
 
-    override func magnify(with event: NSEvent) { zoom(to: zoom * (1 + event.magnification), around: convert(event.locationInWindow, from: nil)) }
-
-    override func smartMagnify(with event: NSEvent) { zoom(to: zoom > 1 ? 1 : 2.5, around: convert(event.locationInWindow, from: nil), animated: true) }
-
-    override func scrollWheel(with event: NSEvent) {
-        if zoom > 1 {
-            focus.x -= event.scrollingDeltaX / scale
-            focus.y += event.scrollingDeltaY / scale
-            place()
-            track(convert(event.locationInWindow, from: nil))
-            return
-        }
-        if event.hasPreciseScrollingDeltas {
-            // One page per swipe, however long it is.
-            if event.phase == .began { swiped = 0; hasSwiped = false }
-            guard event.momentumPhase.isEmpty, !hasSwiped else { return }
-            swiped += event.scrollingDeltaX
-            if abs(swiped) > 45 { hasSwiped = true; reader.turn(by: swiped < 0 ? 1 : -1) }
-        } else {
-            let delta = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) ? event.scrollingDeltaY : event.scrollingDeltaX
-            guard delta != 0, Date.now.timeIntervalSince(lastWheelTurn) > 0.18 else { return }
-            lastWheelTurn = .now
-            reader.turn(by: delta < 0 ? 1 : -1)
-        }
-    }
-
-    override func swipe(with event: NSEvent) { if event.deltaX != 0 { reader.turn(by: event.deltaX < 0 ? 1 : -1) } }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.specialKey {
-        case .rightArrow, .downArrow, .pageDown: reader.turn(by: 1)
-        case .leftArrow, .upArrow, .pageUp: reader.turn(by: -1)
-        case .home: reader.show(page: 1)
-        case .end: reader.show(page: reader.pages.pageCount)
-        default:
-            switch event.charactersIgnoringModifiers {
-            case " ": reader.turn(by: event.modifierFlags.contains(.shift) ? -1 : 1)
-            case "\u{1B}" where chooser != nil: chooser?.close()
-            case "\u{1B}" where kept != nil: onPick(nil)
-            default: super.keyDown(with: event)
-            }
-        }
-    }
-
     // MARK: Pointer
-
-    /// Where the pointer is, also if that is beside the view.
-    private var mouse: CGPoint {
-        #if DEBUG
-        if let feigned { return feigned }
-        #endif
-        return window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? CGPoint(x: -1, y: -1)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    override func mouseMoved(with event: NSEvent) { track(convert(event.locationInWindow, from: nil)) }
-
-    override func mouseExited(with event: NSEvent) {
-        if chooser == nil { clearHit() }
-        reader.turningSide = nil
-        reader.isNearBottom = false
-        NSCursor.arrow.set()
-    }
-
-    override func cursorUpdate(with event: NSEvent) { setCursor() }
-
-    private func setCursor() {
-        if isDragging { NSCursor.closedHand.set() } else if hit != nil || reader.turningSide != nil { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
-    }
 
     func track(_ p: CGPoint) {
         // The piece in question stays lit while the user chooses what it is.
-        guard chooser == nil, bounds.contains(p), turning == nil else { return }
+        guard !isAsking, bounds.contains(p), turning == nil else { return }
         if isParked, hypot(p.x - closing.place.x, p.y - closing.place.y) < 20 { return }
         isParked = false
-        let found = pagePoint(p).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: 1.5 / max(1, zoom)) }
+        let found = piece(at: p)
         if found != hit {
             hit = found
             stopTagging()
@@ -374,11 +299,19 @@ final class PageCanvas: NSView {
                 }
             }
         }
-        let edge: Reader.Side? = found != nil || zoom > 1 ? nil : p.x < 60 && shown > 1 ? .left : p.x > bounds.width - 60 && shown < reader.pages.pageCount ? .right : nil
+        let edge = found == nil ? side(at: p) : nil
         if reader.turningSide != edge { reader.turningSide = edge }
         if reader.isNearBottom != (p.y < 72) { reader.isNearBottom = p.y < 72 }
         setCursor()
     }
+
+    /// The piece at a point of the view.
+    func piece(at p: CGPoint) -> PiecePointer.Hit? { pagePoint(p).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: slack / max(1, zoom)) } }
+    /// How far beside a piece still counts, in points of the page.
+    var slack: CGFloat { 1.5 }
+
+    /// The edge at which a click turns the page.
+    func side(at p: CGPoint) -> Reader.Side? { zoom > 1 ? nil : p.x < 60 && shown > 1 ? .left : p.x > bounds.width - 60 && shown < reader.pages.pageCount ? .right : nil }
 
     /// Tells what the pointer rests on. On its way there it crosses other pieces, which nobody wants to see.
     private func point(after delay: Duration = .milliseconds(90)) {
@@ -406,7 +339,8 @@ final class PageCanvas: NSView {
         return reader.pointer?.outline(of: hit).copy(using: &t)
     }
 
-    private func clearHit() {
+    /// Nothing is pointed at any more.
+    func clearHit() {
         hit = nil
         mark.show(nil)
         stopTagging()
@@ -426,54 +360,8 @@ final class PageCanvas: NSView {
 
     private func updateTag(force: Bool = false) {
         guard force || reader.hover != nil, let hit, let r = rect(of: hit) else { return }
-        let element = reader.element(of: hit)
-        reader.hover = Reader.Hover(title: element?.name ?? "One of \(hit.candidates.count) pieces", detail: element.map { $0.number } ?? "Click to choose",
-                                    rect: CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height))
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        guard !isSpent(event) else { return }
-        pressed = convert(event.locationInWindow, from: nil)
-        isDragging = false
-        isParked = false
-        track(pressed!)
-    }
-
-    /// Whether a click has done all it should by closing the question which part a piece is. The second half of a double-click still belongs to it.
-    private func isSpent(_ press: NSEvent) -> Bool {
-        let p = convert(press.locationInWindow, from: nil), since = press.timestamp - closing.time
-        if chooser == nil, since > 0, since > NSEvent.doubleClickInterval || hypot(p.x - closing.place.x, p.y - closing.place.y) > 5 { return false }
-        chooser?.close()
-        return true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start = pressed else { return }
-        let p = convert(event.locationInWindow, from: nil)
-        if !isDragging, hypot(p.x - start.x, p.y - start.y) < 4 { return }
-        isDragging = true
-        guard zoom > 1 else { return }
-        clearHit()
-        focus.x -= event.deltaX / scale
-        focus.y += event.deltaY / scale
-        place()
-        setCursor()
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        defer { pressed = nil; isDragging = false; setCursor() }
-        guard pressed != nil, !isDragging else { return }
-        if let hit { if event.modifierFlags.contains(.control) { ask(about: hit) } else { pick(hit) } }
-        else if let side = reader.turningSide { reader.turn(by: side == .right ? 1 : -1) }
-        else if kept != nil { onPick(nil) }
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard !isSpent(event) else { return }
-        isParked = false
-        track(convert(event.locationInWindow, from: nil))
-        if let hit { ask(about: hit) }
+        let tag = reader.tag(for: hit, .here)
+        reader.hover = Reader.Hover(title: tag.title, detail: tag.detail, rect: CGRect(x: r.minX, y: bounds.height - r.maxY, width: r.width, height: r.height))
     }
 
     // MARK: Picking
@@ -490,29 +378,27 @@ final class PageCanvas: NSView {
     }
 
     /// Lets the user say which part a piece is. The printed parts boxes leave no doubt.
-    private func ask(about hit: PiecePointer.Hit) {
+    func ask(about hit: PiecePointer.Hit) {
         guard let r = rect(of: hit), let pointer = reader.pointer else { return }
         guard hit.identity != nil else { return pick(hit) }
-        chooser?.close()
+        closeQuestion()
         isParked = false
         self.hit = hit
         light()
         stopTagging()
-        let popover = NSPopover()
-        // A click outside closes it.
-        popover.behavior = .transient
-        let content = NSHostingController(rootView: ChooserView(likely: hit.candidates.map { pointer.index.elements[$0] }, others: pointer.others(than: hit)) { [weak self, weak popover] element in
+        open(ChooserView(likely: hit.candidates.map { pointer.index.elements[$0] }, others: pointer.others(than: hit)) { [weak self] element in
             guard let self else { return }
             isParked = true
-            popover?.close()
+            closeQuestion()
             reader.remember(element, for: hit)
             go(to: element, hit)
-        })
-        content.sizingOptions = .preferredContentSize
-        popover.contentViewController = content
-        popover.delegate = self
-        popover.show(relativeTo: r.insetBy(dx: -3, dy: -3).intersection(bounds), of: self, preferredEdge: .maxY)
-        chooser = popover
+        }, at: r.insetBy(dx: -3, dy: -3).intersection(bounds))
+    }
+
+    /// The question is over as soon as it begins to fade away. The click that did it is still on its way to the page.
+    func endQuestion() {
+        closing = (mouse, ProcessInfo.processInfo.systemUptime)
+        if isParked || !bounds.contains(mouse) { clearHit() } else { track(mouse) }
     }
 
     private func go(to element: ManualIndex.Element, _ hit: PiecePointer.Hit) {
@@ -525,16 +411,12 @@ final class PageCanvas: NSView {
 
 #if DEBUG
 extension PageCanvas {
-    /// Whether the user is being asked which part a piece is.
-    var isAsking: Bool { chooser != nil }
-    /// What the question looks like.
-    var question: NSView? { chooser?.contentViewController?.view }
     /// What lies under the pointer, whether or not anybody pays attention to it.
     var beneath: PiecePointer.Hit? { pagePoint(mouse).flatMap { reader.pointer?.hit(at: $0, page: shown, slack: 1.5) } }
 
     /// The first point of the open page, going down line by line, where there is a piece like this.
     func place(of isMeant: (PiecePointer.Hit) -> Bool) -> CGPoint? {
-        for y in stride(from: bounds.maxY - 4, to: 0, by: -5) { for x in stride(from: CGFloat(4), to: bounds.maxX, by: 5) {
+        for y in stride(from: bounds.height - 4, to: 0, by: -5) { for x in stride(from: CGFloat(4), to: bounds.width, by: 5) {
             let p = CGPoint(x: x, y: y)
             if let hit = pagePoint(p).flatMap({ reader.pointer?.hit(at: $0, page: shown) }), isMeant(hit) { return p }
         } }
@@ -542,16 +424,6 @@ extension PageCanvas {
     }
 }
 #endif
-
-extension PageCanvas: NSPopoverDelegate {
-    /// The question is over as soon as it begins to fade away. The click that did it is still on its way to the page.
-    func popoverWillClose(_ notification: Notification) {
-        guard notification.object as? NSPopover === chooser else { return }
-        chooser = nil
-        closing = (mouse, ProcessInfo.processInfo.systemUptime)
-        if isParked || !bounds.contains(mouse) { clearHit() } else { track(mouse) }
-    }
-}
 
 /// The glow on a piece: translucent fill, bright border, and a dark rim that keeps the border visible on light plastic.
 final class PieceMark {
@@ -572,9 +444,9 @@ final class PieceMark {
     init(fill: CGFloat) {
         rim.fillColor = nil
         rim.strokeColor = CGColor(gray: 0, alpha: 0.4)
-        line.fillColor = Theme.highlightNS.withAlphaComponent(fill).cgColor
-        line.strokeColor = Theme.highlightNS.blended(withFraction: 0.35, of: .white)?.cgColor
-        line.shadowColor = Theme.highlightNS.cgColor
+        line.fillColor = Theme.highlightCG.copy(alpha: fill)
+        line.strokeColor = Theme.borderCG
+        line.shadowColor = Theme.highlightCG
         line.shadowOpacity = 0.9
         line.shadowOffset = .zero
         for l in [rim, line] {
@@ -598,7 +470,7 @@ final class PieceMark {
     /// Confirms a click.
     func flash() {
         let a = CABasicAnimation(keyPath: "fillColor")
-        a.fromValue = Theme.highlightNS.withAlphaComponent(0.95).cgColor
+        a.fromValue = Theme.highlightCG.copy(alpha: 0.95)
         a.duration = 0.35
         line.add(a, forKey: "flash")
     }

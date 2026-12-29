@@ -11,6 +11,8 @@ nonisolated protocol TableFeed: AnyObject, Sendable {
     /// The newest picture; nil while none comes in.
     var frame: CVPixelBuffer? { get }
     var hasFlash: Bool { get }
+    /// Focal length of its lens, as if for 35 mm film, if it is known without a photo.
+    var equivalentFocal: Float? { get }
     /// How many frames a second it is set to.
     var framesPerSecond: Double { get }
     func start() async
@@ -57,6 +59,7 @@ nonisolated final class SampleFeed: TableFeed, @unchecked Sendable {
 
     var frame: CVPixelBuffer? { lock.withLock { shown } }
     var hasFlash: Bool { true }
+    var equivalentFocal: Float? { nil }
     var framesPerSecond: Double { Capture().framesPerSecond }
     func start() async {}
     func stop() {}

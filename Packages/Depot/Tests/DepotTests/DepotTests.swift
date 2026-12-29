@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import Depot
 
-/// With the SFTP server that comes with macOS, on a folder of its own, instead of a computer far away.
-@Suite struct DepotTests {
+/// With the SFTP server that comes with macOS, on a folder of its own, instead of a computer far away. One after the other, because one of the tests
+/// ends all connections there are.
+@Suite(.serialized) struct DepotTests {
     private static let server = ["/usr/libexec/sftp-server"]
 
     /// Goes away with the test.
@@ -127,5 +128,15 @@ import Testing
         #expect(await depot.finish(within: .seconds(15)))
         #expect(try await depot.read("a.txt", on: .reports) == Data("hello".utf8))
         #expect(await depot.state.problem == nil)
+    }
+
+    /// `ssh` does not notice that the app is gone while the other computer does not answer. It has to end with the app all the same.
+    @Test func nothingStaysBehind() async throws {
+        let silent = try Connection(["/bin/sleep", "60"]), start = ContinuousClock.now
+        let greeting = Task { try await silent.greet() }
+        try await Task.sleep(for: .milliseconds(200))
+        Depot.hangUp()
+        await #expect(throws: RemoteFolder.Problem.self) { try await greeting.value }
+        #expect(start.duration(to: .now) < .seconds(5))
     }
 }

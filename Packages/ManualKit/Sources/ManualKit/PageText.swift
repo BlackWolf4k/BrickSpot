@@ -1,6 +1,11 @@
-import AppKit
 import CoreGraphics
 import PDFKit
+
+#if os(macOS)
+private typealias Font = NSFont
+#else
+private typealias Font = UIFont
+#endif
 
 /// A run of characters printed together, such as "2x", "122" or "6024495".
 public struct TextToken: Sendable, Equatable {
@@ -53,7 +58,7 @@ enum PageTextReader {
             guard glyph.rangeOfCharacter(from: .whitespaces) == nil else { flush(); continue }
             let bounds = page.characterBounds(at: glyphIndex)
             guard bounds.width > 0, bounds.height > 0 else { continue }
-            let glyphSize = (attributed.attribute(.font, at: i, effectiveRange: nil) as? NSFont)?.pointSize ?? bounds.height
+            let glyphSize = (attributed.attribute(.font, at: i, effectiveRange: nil) as? Font)?.pointSize ?? bounds.height
 
             if let last = lastGlyph {
                 let sameLine = abs(bounds.midY - last.midY) < glyphSize * 0.4

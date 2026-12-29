@@ -29,6 +29,7 @@ struct SourceChooser: View {
                     .buttonStyle(ChoiceButtonStyle())
                 }
             }
+            #if os(macOS)
             if !sources.all.contains(where: { $0.kind == .iPhone }) {
                 Label("Your iPhone shows up here when it is nearby, with Wi-Fi and Bluetooth on, and signed in to the same Apple Account.", systemImage: "iphone.gen3.radiowaves.left.and.right")
                     .font(.callout)
@@ -36,6 +37,13 @@ struct SourceChooser: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            #else
+            Label("Hold or mount the iPad about 30 cm above the bricks, so that its camera looks straight down at them. A camera on a USB-C cable shows up here too.", systemImage: "ipad.landscape.and.arrow.forward")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 440)
@@ -80,7 +88,7 @@ struct SourceMenu: View {
                 .padding(.vertical, 2)
         }
         .menuStyle(.button)
-        .buttonStyle(.glass)
+        .glassButton()
         .buttonBorderShape(.capsule)
         .fixedSize()
         .help("Switch the camera")
@@ -94,7 +102,7 @@ struct SampleSwitch: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button { spotter.showSample(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous sample")
+            Button { spotter.showSample(-1) } label: { Image(systemName: "chevron.left").roomForFingers() }.accessibilityLabel("Previous sample")
             ViewThatFits(in: .horizontal) {
                 Text("Sample \(number) of \(count)")
                 Text("\(number) / \(count)")
@@ -103,7 +111,7 @@ struct SampleSwitch: View {
             .monospacedDigit()
             .lineLimit(1)
             .layoutPriority(1)
-            Button { spotter.showSample(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next sample")
+            Button { spotter.showSample(1) } label: { Image(systemName: "chevron.right").roomForFingers() }.accessibilityLabel("Next sample")
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)

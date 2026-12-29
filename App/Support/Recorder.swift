@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG && os(macOS)
 import AVFoundation
 import CoreImage
 import SwiftUI
@@ -101,7 +101,7 @@ struct RecorderView: View {
             Color.black
             if let camera = recorder.camera { LivePreview(layer: camera.preview) }
         }
-        .overlay(alignment: .bottom) { Text(recorder.note).padding(.horizontal, 16).padding(.vertical, 8).glassEffect().padding() }
+        .overlay(alignment: .bottom) { Text(recorder.note).padding(.horizontal, 16).padding(.vertical, 8).glass(in: .capsule).padding() }
         .ignoresSafeArea()
         .task { await recorder.run() }
     }

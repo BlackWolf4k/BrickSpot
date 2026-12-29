@@ -18,7 +18,7 @@ struct ChooserView: View {
                     .frame(height: 360)
             } else {
                 grid(Array(likely.prefix(9)), columns: min(3, max(1, likely.count)))
-                if !others.isEmpty { Button("None of these…") { showsAll = true }.buttonStyle(.link) }
+                if !others.isEmpty { Button("None of these…") { showsAll = true }.linkButton() }
             }
         }
         .padding(14)

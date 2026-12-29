@@ -1,5 +1,6 @@
-#if !WITHOUT_STORAGE
+#if os(macOS) && !WITHOUT_STORAGE
 import Foundation
+import os
 
 /// A connection to an SFTP server: questions go out in order, and every answer finds whoever waits for it.
 ///
@@ -19,6 +20,9 @@ final class Connection: @unchecked Sendable {
     private var waiting: [UInt32: CheckedContinuation<Answer, any Error>] = [:], number: UInt32 = 0
     private var greeting: CheckedContinuation<Void, any Error>?
     private var words = Data(), isOver = false
+    /// The programs of all connections. `ssh` does not end with the app that has started it: if the server no longer answers, it holds on for half a
+    /// minute, and as long as that, macOS counts the app as running.
+    private static let running = OSAllocatedUnfairLock<[Process]>(uncheckedState: [])
 
     /// `command` starts the program that leads to the server.
     init(_ command: [String]) throws {
@@ -30,6 +34,7 @@ final class Connection: @unchecked Sendable {
         // When the connection breaks, that has to be an error, not a signal that ends the app.
         _ = fcntl(questions.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
+        Self.running.withLockUnchecked { $0.append(process) }
         for end in [questions.fileHandleForReading, answers.fileHandleForWriting, complaints.fileHandleForWriting] { try? end.close() }
         Thread.detachNewThread { [self] in
             while let part = try? complaints.fileHandleForReading.read(upToCount: 4096), !part.isEmpty { lock.withLock { words = (words + part).suffix(2000) } }
@@ -69,9 +74,17 @@ final class Connection: @unchecked Sendable {
         lock.withLock { isOver = true }
         try? questions.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
+        forget()
+    }
+
+    /// Ends all connections there are, at once.
+    static func endAll() {
+        for process in running.withLockUnchecked({ defer { $0 = [] }; return $0 }) where process.isRunning { process.terminate() }
     }
 
     // MARK: Details
+
+    private func forget() { Self.running.withLockUnchecked { $0.removeAll { $0 === process } } }
 
     private var problem: RemoteFolder.Problem {
         // The last thing `ssh` said is what went wrong.
