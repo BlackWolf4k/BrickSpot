@@ -5,6 +5,7 @@ import SwiftUI
 /// about it.
 struct CameraSide: View {
     @Environment(AppModel.self) private var model
+    @State private var zoom = Zoom()
 
     var body: some View {
         let spotter = model.spotter, camera = spotter.camera
@@ -13,20 +14,14 @@ struct CameraSide: View {
                 let plan = Plan(side: side.size, shape: camera.turns % 2 == 0 ? camera.proportion : 1 / camera.proportion)
                 let layout = plan.isBeside ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 VStack(spacing: 0) {
-                    HStack {
-                        #if os(iOS)
-                        ManualMenu()
-                        #endif
-                        if let sample = camera.sample { SampleSwitch(spotter: spotter, number: sample.number, count: sample.count) }
-                        Spacer()
-                        #if os(macOS) && !RELEASE
-                        if spotter.isCalibrating { SaveButton(spotter: spotter) }
-                        #endif
-                        SourceMenu(spotter: spotter)
+                    // In a narrow window, the camera has to do without its name.
+                    ViewThatFits(in: .horizontal) {
+                        CameraBar(spotter: spotter, hasName: true, zoom: $zoom)
+                        CameraBar(spotter: spotter, hasName: false, zoom: $zoom)
                     }
-                    .frame(height: Plan.bar)
+                    .frame(width: plan.width, height: Plan.bar)
                     layout {
-                        TablePicture(spotter: spotter).frame(width: plan.picture.width, height: plan.picture.height)
+                        TablePicture(spotter: spotter, zoom: $zoom).frame(width: plan.picture.width, height: plan.picture.height)
                         TableCard(targets: model.pointed.isEmpty ? [model.target].compactMap { $0 } : model.pointed, isPicked: model.pointed.isEmpty, isBeside: plan.isBeside, size: plan.card)
                             .frame(width: plan.card.width, height: plan.card.height, alignment: .topLeading)
                     }
@@ -37,6 +32,33 @@ struct CameraSide: View {
         }
         .background(Color(white: 0.07))
         .environment(\.colorScheme, .dark)
+        // Another picture starts as a whole.
+        .onChange(of: camera.turns) { zoom = Zoom() }
+        .onChange(of: camera.sources.chosen) { zoom = Zoom() }
+    }
+}
+
+/// What there is to see and to choose above the live picture.
+private struct CameraBar: View {
+    let spotter: Spotter, hasName: Bool
+    @Binding var zoom: Zoom
+
+    var body: some View {
+        HStack {
+            #if os(iOS)
+            ManualMenu()
+            #endif
+            if let sample = spotter.camera.sample { SampleSwitch(spotter: spotter, number: sample.number, count: sample.count) }
+            #if os(macOS) && !RELEASE
+            if spotter.camera.state == .live { HeightLabel(spotter: spotter) }
+            #endif
+            Spacer()
+            if zoom.isOn { WholeButton(zoom: $zoom) }
+            #if os(macOS) && !RELEASE
+            if spotter.isCalibrating { SaveButton(spotter: spotter) }
+            #endif
+            SourceMenu(spotter: spotter, hasName: hasName)
+        }
     }
 }
 
@@ -45,7 +67,7 @@ struct CameraSide: View {
 private struct Plan {
     static let margin: CGFloat = 12, bar: CGFloat = ThisApp.hasWindowFrame ? 46 : 62
     let isBeside: Bool
-    let picture: CGSize, card: CGSize
+    let width: CGFloat, picture: CGSize, card: CGSize
 
     /// `shape` is the width of the picture for a height of 1.
     init(side: CGSize, shape: CGFloat) {
@@ -53,6 +75,7 @@ private struct Plan {
         func fit(_ w: CGFloat, _ h: CGFloat) -> CGSize { let h = max(40, min(h, w / shape)); return CGSize(width: h * shape, height: h) }
         let below = fit(room.width, room.height - 124), beside = fit(room.width - 240, room.height - Self.margin)
         isBeside = beside.height > below.height
+        width = room.width
         picture = isBeside ? beside : below
         card = isBeside ? CGSize(width: room.width - picture.width, height: picture.height) : CGSize(width: room.width, height: min(210, room.height - picture.height))
     }
@@ -62,22 +85,23 @@ private struct Plan {
 /// other piece that it was missed. A light that is wrong has a menu to say so.
 private struct TablePicture: View {
     let spotter: Spotter
+    @Binding var zoom: Zoom
 
     var body: some View {
         let camera = spotter.camera
         GeometryReader { room in
-            let turned = TurnedPicture(turns: camera.turns, size: room.size)
+            let turned = TurnedPicture(turns: camera.turns, size: room.size, zoom: zoom)
             ZStack {
                 Color.black
                 if let feed = camera.feed {
-                    LivePreview(layer: feed.layer, turns: camera.turns)
+                    LivePreview(layer: feed.layer, turns: camera.turns, zoom: zoom)
                     LightsView(lights: spotter.lights, picture: turned, isSearching: camera.state == .live && spotter.phase.isSearching)
-                    #if os(macOS) && !RELEASE
-                    if spotter.isCalibrating {
-                        ClickCatcher { spotter.report(at: turned.share(at: $0)) } menu: { point in
-                            guard let light = spotter.light(at: turned.share(at: point)) else { return [] }
-                            return [ClickCatcher.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, ClickCatcher.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
-                        }
+                    #if os(macOS) && RELEASE
+                    PictureMouse(zoom: $zoom)
+                    #elseif os(macOS)
+                    PictureMouse(zoom: $zoom) { if spotter.isCalibrating { spotter.report(at: turned.share(at: $0)) } } menu: { point in
+                        guard spotter.isCalibrating, let light = spotter.light(at: turned.share(at: point)) else { return [] }
+                        return [PictureMouse.Item(title: "Right Piece", symbol: "checkmark") { spotter.report(at: light.middle) }, PictureMouse.Item(title: "Wrong Piece", symbol: "xmark") { spotter.reject(light) }]
                     }
                     #endif
                 }
@@ -94,7 +118,48 @@ private struct TablePicture: View {
     }
 }
 
+/// Goes back from an enlarged part to the whole table.
+private struct WholeButton: View {
+    @Binding var zoom: Zoom
+
+    var body: some View {
+        Button { zoom = Zoom() } label: {
+            Label("\(zoom.scale, format: .number.precision(.fractionLength(1)))×", systemImage: "arrow.down.right.and.arrow.up.left")
+                .monospacedDigit()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+        }
+        .glassButton()
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .help("Shows the whole table again")
+    }
+}
+
 #if os(macOS) && !RELEASE
+/// How high the camera is above the table, as it was measured last.
+private struct HeightLabel: View {
+    let spotter: Spotter
+
+    var body: some View {
+        let stand = spotter.camera.stand, isMeasuring = spotter.phase == .measuring
+        HStack(spacing: 6) {
+            Image(systemName: "ruler")
+            if isMeasuring { Text("Measuring…") } else if let c = stand?.camera {
+                // A tenth of a millimetre would only be noise.
+                Text((stand?.isSure == true ? "" : "about ") + (c.distance / 10).formatted(.number.precision(.fractionLength(1))) + " cm")
+            } else { Text("Unknown height") }
+        }
+        .foregroundStyle(isMeasuring || stand?.isSure != true ? .secondary : .primary)
+        .monospacedDigit()
+        .fixedSize()
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Height of the camera")
+        .help("How high the camera is above the table. BrickSpot compares the bricks in the live picture with their real size: when the camera starts, whenever the picture has moved, and after a photo with flash.")
+    }
+}
+
 /// Keeps the table with everything that is marked on it. It is only there while calibrating.
 private struct SaveButton: View {
     let spotter: Spotter

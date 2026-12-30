@@ -172,7 +172,7 @@ enum Tour {
             case "settle":
                 let start = ContinuousClock.now
                 try? await Task.sleep(for: .milliseconds(30))
-                func isSettled() -> Bool { model.spotter.camera.state == .live ? [.done, .dark, .paused, .empty].contains(model.spotter.phase) : model.spotter.camera.state != .waking }
+                func isSettled() -> Bool { model.spotter.camera.state == .live ? [.done, .dark, .paused, .empty, .lost].contains(model.spotter.phase) : model.spotter.camera.state != .waking }
                 while !isSettled(), start.duration(to: .now) < .seconds(number(1, or: 25)) { try? await Task.sleep(for: .milliseconds(10)) }
                 print("settled:", model.spotter.camera.state, model.spotter.phase, "after", start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))
             // Until everything the open page needs has been searched for
@@ -224,6 +224,33 @@ enum Tour {
             // The light changes: `light 0.7` makes light and dark differ less, `light 1.3` more
             case "light": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingFilter("CIGammaAdjust", parameters: ["inputPower": number(1, or: 0.7)]) }
             case "pause": (model.spotter.camera.feed as? SampleFeed)?.edit { $0.applyingGaussianBlur(sigma: 40) }
+            // The camera is lowered or raised without a word: `lift 0.8` makes everything that much larger or smaller around the middle
+            case "lift":
+                let k = 1 / number(1, or: 0.8), a = (1 - k) * 960, b = (1 - k) * 720
+                (model.spotter.camera.feed as? SampleFeed)?.edit { $0.transformed(by: CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: a, ty: b)) }
+            // On the live picture, `wheel 0.8 0.4 5` turns the wheel there by so many notches, and `pull 0.8 0.4 0.7 0.5` drags with the right button
+            case "wheel", "pull":
+                pointer = CGPoint(x: number(1, or: 0.8), y: number(2, or: 0.4))
+                let place = CGPoint(x: pointer.x * window.frame.width, y: (1 - pointer.y) * window.frame.height)
+                guard let view = window.contentView?.superview?.hitTest(place) as? MouseView else { print("tour: no picture there"); break }
+                if words[0] == "wheel" {
+                    // Events that belong to no window count their place from the bottom left of the screen.
+                    let height = NSScreen.screens.first?.frame.height ?? 0, notches = Int(number(3, or: 5))
+                    for _ in 0..<abs(notches) {
+                        guard let turn = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(notches.signum()), wheel2: 0, wheel3: 0) else { break }
+                        turn.location = CGPoint(x: place.x, y: height - place.y)
+                        if let e = NSEvent(cgEvent: turn) { view.scrollWheel(with: e) }
+                    }
+                    break
+                }
+                send(.rightMouseDown)
+                let from = pointer
+                for k in 1...10 {
+                    pointer = CGPoint(x: from.x + (number(3, or: 0.7) - from.x) * Double(k) / 10, y: from.y + (number(4, or: 0.5) - from.y) * Double(k) / 10)
+                    send(.rightMouseDragged)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                send(.rightMouseUp)
             #if !RELEASE
             case "calibrate": model.spotter.isCalibrating = number(1, or: 1) > 0
             // `double 0.4 0.5` double-clicks there in the window, `undo` takes the report back; `deny 0` rejects a light, `reject` the last piece
@@ -237,7 +264,7 @@ enum Tour {
             // What the menu of a right-click offers there, and picks one of it: `menu 0.4 0.5 1`
             case "menu":
                 let place = CGPoint(x: number(1, or: 0.5) * window.frame.width, y: (1 - number(2, or: 0.5)) * window.frame.height)
-                guard let view = window.contentView?.superview?.hitTest(place) as? ClickView,
+                guard let view = window.contentView?.superview?.hitTest(place) as? MouseView,
                       let e = NSEvent.mouseEvent(with: .rightMouseDown, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { print("tour: no picture there"); break }
                 let menu = view.menu(for: e)
                 print("tell: menu", menu?.items.map(\.title) ?? [])

@@ -71,6 +71,7 @@ private struct ChoiceButtonStyle: ButtonStyle {
 /// Switches to another camera, which is then remembered, and holds the few settings of the picture.
 struct SourceMenu: View {
     @Bindable var spotter: Spotter
+    var hasName = true
 
     var body: some View {
         let camera = spotter.camera
@@ -86,7 +87,8 @@ struct SourceMenu: View {
                 if camera.feed?.hasFlash == true { Toggle(isOn: $spotter.usesFlash) { Label("Use the Flash When Needed", systemImage: "bolt.fill") } }
             }
         } label: {
-            Label(camera.sources.chosen?.name ?? "Choose a camera", systemImage: camera.sources.chosen?.symbol ?? "camera")
+            let name = camera.sources.chosen?.name ?? "Choose a camera", symbol = camera.sources.chosen?.symbol ?? "camera"
+            Group { if hasName { Label(name, systemImage: symbol) } else { Image(systemName: symbol).accessibilityLabel(name) } }
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)

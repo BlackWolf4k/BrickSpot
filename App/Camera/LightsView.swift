@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// Where things of the live picture are on the screen, when it is shown at `size` after some quarter turns to the right.
+/// Where things of the live picture are on the screen, when it is shown at `size` after some quarter turns to the right, or a part of it.
 nonisolated struct TurnedPicture {
     let turns: Int, size: CGSize
+    var zoom = Zoom()
 
     /// `share` is a place in the picture as the camera takes it, in shares of it from the top left.
     func point(at share: SIMD2<Float>) -> CGPoint {
         let x = CGFloat(share.x), y = CGFloat(share.y)
         let q = switch turns % 4 { case 1: CGPoint(x: 1 - y, y: x); case 2: CGPoint(x: 1 - x, y: 1 - y); case 3: CGPoint(x: y, y: 1 - x); default: CGPoint(x: x, y: y) }
-        return CGPoint(x: q.x * size.width, y: q.y * size.height)
+        return CGPoint(x: (q.x - zoom.corner.x) * zoom.scale * size.width, y: (q.y - zoom.corner.y) * zoom.scale * size.height)
     }
 
     func share(at point: CGPoint) -> SIMD2<Float> {
-        let x = Float(point.x / max(1, size.width)), y = Float(point.y / max(1, size.height))
+        let x = Float(point.x / max(1, size.width) / zoom.scale + zoom.corner.x), y = Float(point.y / max(1, size.height) / zoom.scale + zoom.corner.y)
         return switch turns % 4 { case 1: SIMD2(y, 1 - x); case 2: SIMD2(1 - x, 1 - y); case 3: SIMD2(1 - y, x); default: SIMD2(x, y) }
     }
 }
@@ -33,11 +34,31 @@ struct LightsView: View {
                 LitPiece(light: light, outline: light.outline.map(picture.point), middle: picture.point(at: light.middle))
                     .transition(.opacity)
             }
+            ForEach(lit) { light in
+                let middle = picture.point(at: light.middle)
+                if !CGRect(origin: .zero, size: picture.size).contains(middle) { RimArrow(middle: middle, room: picture.size) }
+            }
             if isSearching { Sweep().transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.2), value: isSearching)
         .clipped()
         .allowsHitTesting(false)
+    }
+}
+
+/// Shows at the rim of an enlarged picture in which direction another lit piece lies.
+private struct RimArrow: View {
+    let middle: CGPoint, room: CGSize
+
+    var body: some View {
+        let rim: CGFloat = 22, p = CGPoint(x: min(max(middle.x, rim), room.width - rim), y: min(max(middle.y, rim), room.height - rim))
+        Image(systemName: "arrowtriangle.right.fill")
+            .font(.system(size: 22))
+            .foregroundStyle(Theme.highlight.mix(with: .white, by: 0.4))
+            .shadow(color: .black.opacity(0.6), radius: 4)
+            .rotationEffect(.radians(atan2(middle.y - p.y, middle.x - p.x)))
+            .position(p)
+            .accessibilityHidden(true)
     }
 }
 

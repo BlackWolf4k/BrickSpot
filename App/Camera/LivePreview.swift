@@ -1,28 +1,30 @@
 import QuartzCore
 import SwiftUI
 
-/// The live picture. It fills the whole frame, which must have its proportions.
+/// The live picture, or a part of it. It fills the whole frame, which must have its proportions.
 struct LivePreview {
     let layer: CALayer
     /// Quarter turns to the right.
     var turns = 0
+    var zoom = Zoom()
 }
 
 #if os(macOS)
 extension LivePreview: NSViewRepresentable {
     func makeNSView(context: Context) -> LayerHost { LayerHost() }
-    func updateNSView(_ view: LayerHost, context: Context) { view.show(layer, turns: turns) }
+    func updateNSView(_ view: LayerHost, context: Context) { view.show(layer, turns: turns, zoom) }
 }
 #else
 extension LivePreview: UIViewRepresentable {
     func makeUIView(context: Context) -> LayerHost { LayerHost() }
-    func updateUIView(_ view: LayerHost, context: Context) { view.show(layer, turns: turns) }
+    func updateUIView(_ view: LayerHost, context: Context) { view.show(layer, turns: turns, zoom) }
 }
 #endif
 
 final class LayerHost: PlatformView {
     private var shown: CALayer?
     private var turns = 0
+    private var zoom = Zoom()
 
     init() {
         super.init(frame: .zero)
@@ -36,13 +38,14 @@ final class LayerHost: PlatformView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ picture: CALayer, turns: Int) {
+    func show(_ picture: CALayer, turns: Int, _ zoom: Zoom) {
         if picture.superlayer !== ground {
             shown?.removeFromSuperlayer()
             ground?.addSublayer(picture)
             shown = picture
         }
         self.turns = turns
+        self.zoom = zoom
         place()
     }
 
@@ -62,15 +65,18 @@ final class LayerHost: PlatformView {
         guard let shown else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let size = turns % 2 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
-        shown.setAffineTransform(.identity)
-        shown.frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
-        // On a Mac, layers count angles to the left, on an iPad to the right.
+        let k = zoom.scale, size = turns % 2 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
+        // Where the middle of the whole picture is, from the top left.
+        var middle = CGPoint(x: (0.5 - zoom.corner.x) * k * bounds.width, y: (0.5 - zoom.corner.y) * k * bounds.height)
+        // On a Mac, layers count upwards and angles to the left, on an iPad downwards and to the right.
         #if os(macOS)
         let right: CGFloat = -1
+        middle.y = bounds.height - middle.y
         #else
         let right: CGFloat = 1
         #endif
+        shown.setAffineTransform(.identity)
+        shown.frame = CGRect(x: middle.x - size.width * k / 2, y: middle.y - size.height * k / 2, width: size.width * k, height: size.height * k)
         shown.setAffineTransform(CGAffineTransform(rotationAngle: right * CGFloat(turns) * .pi / 2))
         CATransaction.commit()
     }
