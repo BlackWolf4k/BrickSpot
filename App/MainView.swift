@@ -64,11 +64,18 @@ private struct Halves {
 private struct WelcomeView: View {
     @Environment(AppModel.self) private var model
 
+    private var hint: String {
+        #if RELEASE
+        if let lost = model.lost { return "“\(lost)” could not be opened again. Choose it once more, and it opens on the page where you left off." }
+        #endif
+        return "Drop a PDF here, or choose one. LEGO offers the manuals of its sets as free downloads."
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "book.pages").font(.system(size: 52, weight: .light)).foregroundStyle(Theme.highlight)
             Text("Open a building manual").font(.title2.weight(.semibold))
-            Text("Drop a PDF here, or choose one. LEGO offers the manuals of its sets as free downloads.")
+            Text(hint)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)

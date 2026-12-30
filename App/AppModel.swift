@@ -22,6 +22,10 @@ final class AppModel {
     #endif
     /// Until it is known which manual to show.
     private(set) var isStarting = true
+    #if RELEASE
+    /// Name of the last manual, if it could not be opened again.
+    private(set) var lost: String?
+    #endif
     var isChoosingFile = false
     #if os(iOS)
     /// A Mac has a window of its own for them.
@@ -31,11 +35,38 @@ final class AppModel {
     private static let lastManual = "LastManual"
 
     #if RELEASE
-    /// Nothing is remembered: the window asks for a manual, and macOS whether the app may use the camera.
+    /// Goes back to where the user left off. If the manual is not there any more, or there was none, the window asks for one. And macOS asks whether
+    /// the app may use the camera.
     func start() async {
-        isStarting = false
-        await spotter.camera.prepare()
+        async let camera: Void = spotter.camera.prepare()
+        await openLast()
+        await camera
     }
+
+    private func openLast() async {
+        defer { isStarting = false }
+        guard let last = Settings.bookmark else { return }
+        let file = URL(fileURLWithPath: last.path)
+        // macOS may ask about the folder first, or the file lies on a slow computer. Nobody should look at an empty window for so long.
+        let patience = Task {
+            try await Task.sleep(for: .seconds(1))
+            isStarting = false
+        }
+        let isThere = await Self.canBeRead(file)
+        patience.cancel()
+        guard reader == nil else { return }
+        if isThere { open(file) } else { lost = file.lastPathComponent }
+    }
+
+    /// Keeps the open page for the next start, as soon as it is known that this is a building manual. In the last one, pages may be turned before.
+    private func setBookmark() {
+        guard let reader, reader.pointer != nil || Settings.bookmark?.path == reader.url.path else { return }
+        Settings.bookmark = Settings.Bookmark(path: reader.url.path, page: reader.page)
+        lost = nil
+    }
+
+    /// Leaves out a file at the next start that turned out to be of no use.
+    private func dropBookmark(of file: URL) { if Settings.bookmark?.path == file.path { Settings.bookmark = nil } }
     #else
     /// Picks up where the user left off, or the manual that lies in the `Manuals` folder.
     func start() async {
@@ -62,6 +93,9 @@ final class AppModel {
     func open(_ url: URL) {
         guard url.pathExtension.lowercased() == "pdf", let pages = PageStore(url: url) else {
             problem = "“\(url.lastPathComponent)” could not be opened. Choose a building manual in PDF format."
+            #if RELEASE
+            dropBookmark(of: url)
+            #endif
             return
         }
         #if RELEASE
@@ -73,6 +107,10 @@ final class AppModel {
         look(for: nil)
         problem = nil
         let reader = Reader(url: url, pages: pages)
+        #if RELEASE
+        // By name, because the file may have been moved in the meantime.
+        if let last = Settings.bookmark, URL(fileURLWithPath: last.path).lastPathComponent == url.lastPathComponent { reader.show(page: last.page) }
+        #endif
         reader.onPage = { [weak self, weak reader] in if let self, self.reader === reader { pageChanged() } }
         self.reader = reader
         pageChanged()
@@ -129,6 +167,9 @@ final class AppModel {
         point(at: nil)
         if let target, target.hit.page != reader?.page { look(for: nil) }
         spotter.expect(reader?.needs ?? [], openBags: reader?.openBags)
+        #if RELEASE
+        setBookmark()
+        #endif
     }
 
     // MARK: Details
@@ -139,8 +180,8 @@ final class AppModel {
     }
 
     #if RELEASE
-    /// Reads a manual that is already in use: what the steps need is known after a few seconds, and the drawings follow page by page. As nothing is
-    /// saved, this happens whenever a manual is opened.
+    /// Reads a manual that is already in use: what the steps need is known after a few seconds, and the drawings follow page by page. As the
+    /// result is not saved, this happens whenever a manual is opened.
     private func read(for reader: Reader) async {
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Reading a manual")
         defer { ProcessInfo.processInfo.endActivity(activity) }
@@ -167,6 +208,7 @@ final class AppModel {
             guard self.reader === reader else { return }
             // Without a manual, there is nothing to do but to choose another one.
             problem = error.localizedDescription
+            dropBookmark(of: reader.url)
             self.reader = nil
             spotter.rest()
         }
@@ -192,7 +234,7 @@ final class AppModel {
     /// The first of the known manuals that is still there, or else the first one in the `Manuals` folder next to the app or in the project it was
     /// built from. Runs away from the main thread, because macOS holds the first look into a folder until the user has allowed it.
     @concurrent private static func manual(known: [URL]) async -> URL? {
-        if let last = known.first(where: { (try? FileHandle(forReadingFrom: $0).read(upToCount: 1)) != nil }) { return last }
+        if let last = known.first(where: isReadable) { return last }
         for folder in ProjectFolder.places("Manuals") {
             var files: [URL] = []
             if let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) { while let file = all.nextObject() as? URL { files.append(file) } }
@@ -201,6 +243,13 @@ final class AppModel {
         return nil
     }
     #endif
+
+    #if RELEASE
+    @concurrent private static func canBeRead(_ file: URL) async -> Bool { isReadable(file) }
+    #endif
+
+    /// Not on the main thread, because macOS holds the first look into a folder until the user has allowed it.
+    nonisolated private static func isReadable(_ file: URL) -> Bool { (try? FileHandle(forReadingFrom: file).read(upToCount: 1)) != nil }
 }
 
 /// The piece the camera has to find.

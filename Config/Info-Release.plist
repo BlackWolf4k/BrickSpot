@@ -4,5 +4,15 @@
 <dict>
 	<key>NSCameraUseContinuityCameraDeviceType</key>
 	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>BrickSpot opens the building manual again that you used last.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>BrickSpot opens the building manual again that you used last.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>BrickSpot opens the building manual again that you used last.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>BrickSpot opens the building manual again that you used last.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>BrickSpot opens the building manual again that you used last.</string>
 </dict>
 </plist>

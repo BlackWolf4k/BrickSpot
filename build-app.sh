@@ -2,8 +2,8 @@
 # Builds one of the two versions of BrickSpot. Both bring along everything they need, so they run on any Mac with an Apple chip and macOS 26 or later.
 #
 #   ./build-app.sh            the Debug version, BrickSpot.app in this folder: with everything that helps to make the search better
-#   ./build-app.sh release    the Release, Releases/<version>/BrickSpot.app: to use and to pass on. It saves nothing, and the code that collects,
-#                             uploads or serves anything is not even in it.
+#   ./build-app.sh release    the Release, Releases/<version>/BrickSpot.app: to use and to pass on. It only saves where the last manual is and
+#                             which page was open. The code that collects, uploads or serves anything is not even in it.
 set -e
 cd "${0:A:h}"
 case "$1" in

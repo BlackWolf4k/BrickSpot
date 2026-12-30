@@ -1,7 +1,7 @@
 #if os(macOS) && RELEASE
 import AppKit
 
-/// Ends the app as soon as its window is closed, whatever else is open or going on. Nothing of it stays, neither in the background nor on the disk.
+/// Ends the app as soon as its window is closed, whatever else is open or going on. Nothing of it stays in the background.
 final class Goodbye: NSObject, NSApplicationDelegate {
     /// Switches off the camera and the search.
     var onQuit: () -> Void = {}

@@ -10,12 +10,12 @@ Everything runs on this Mac, without internet and without an AI service.
 |---|---|---|
 | Where it is | `Releases/0.3/BrickSpot.app` | `BrickSpot.app` in this folder |
 | What for | to build with, and to pass on to other Macs | to make the search better |
-| Manual | asks for one at every start | opens the last one, or the one in `Manuals`, by itself |
+| Manual | asks for one the first time, then opens the last one on the page where you left off | opens the last one, or the one in `Manuals`, by itself |
 | Reading it | at every start, while you use it already | once; the result is saved next to the PDF |
 | Camera | takes your iPhone by itself | asks once, and remembers it |
 | Settings | the camera | the camera, the iPad, and Calibrate |
 | When you take a lit piece | its light goes out | its light goes out, and it is counted |
-| What is saved | nothing | your settings, and what you say about the lights, on your NAS |
+| What is saved | where the last manual is, and its open page | your settings, and what you say about the lights, on your NAS |
 | When its window closes | ends at once | ends as soon as the NAS has everything |
 
 Both find bricks in the same way. The code for the NAS, for the iPad, for Calibrate, for counting pieces and for saving is not in the Release at all.
@@ -28,7 +28,9 @@ It runs on any Mac with an Apple chip (M1 or later) and macOS 26 or later. Nothi
 2. **Open a manual.** Drop the PDF on the window, or click "Choose PDF…". "Find a manual" opens the page of the LEGO Group where they are. BrickSpot turns to the first step and looks for its bricks after about four seconds. Meanwhile it reads the drawings, page by page: those of the first steps are there after about ten seconds, those of the last ones after about 70. Until then, the parts boxes work already.
 3. **Bring the iPhone**, see "Set up the camera". BrickSpot takes it by itself as soon as it shows up. It only asks if there are several, or none at all.
 
-BrickSpot writes no files and remembers nothing, so the next start is like the first one. What stays on the Mac comes from macOS: that BrickSpot may use the camera, and a small cache for the graphics processor in a temporary folder. Whenever you choose a file, macOS also notes the last folder and the like for the app; BrickSpot takes that back when it ends.
+**The next time**, BrickSpot opens the same manual on the page where you left off. It keeps only two things for that, in its settings on this Mac: where the PDF is, and the open page. Both are saved whenever you turn a page, so it does not matter how the app ends. If the PDF was moved or deleted, the start page says so; choose it again, and it opens on the same page. If it is in your Documents, Desktop or Downloads folder or on a network drive, macOS may ask once whether BrickSpot may open files there.
+
+Everything else is forgotten when the app ends, and it writes no other files. What also stays on the Mac comes from macOS: that BrickSpot may use the camera, and a small cache for the graphics processor in a temporary folder. Whenever you choose a file, macOS notes the last folder and the like for the app; BrickSpot takes that back when it ends.
 
 **If macOS stops it:** after AirDrop or a download, a message says that Apple could not check BrickSpot. For that check, the app would have to come from a paid developer account. Click Done, open System Settings > Privacy & Security, scroll down to Security, and click "Open Anyway". The button is there for about an hour. macOS asks for the password once, and never stops this copy again. From a USB stick or a shared folder, it opens right away. If there is no such button, take the mark off that AirDrop or the browser has put on the app:
 
@@ -99,7 +101,7 @@ The Debug version also counts the piece and notes that the light was right. If i
 
 ### Settings
 
-The Release only has the first two, and forgets them when it ends.
+The Release only has the first two, and forgets what you chose there when it ends.
 
 - **Resolution** and **Frame rate** of the live picture, out of what the camera offers. A larger picture tells small bricks apart better. All waiting times are counted in frames, so with more of them, changes are noticed sooner.
 - **iPad** offers BrickSpot to an iPad's browser, see "On an iPad".
@@ -153,11 +155,11 @@ The app was tested in the simulator, which has no camera. The iPad's own camera 
 
 ## How a piece is found
 
-1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about two seconds, is remembered, and is checked again in the background.
+1. **The camera.** The first time, the app works out from the bricks themselves how high the camera is and how it is tilted. This takes about two seconds, is remembered, and is checked again in the background. On a pile of black bricks, hardly any stud can be seen; then the height that is known already stays, unless the bricks clearly fit another one better.
 2. **The light.** Three times a second the app measures how the light falls on the bricks compared with the white table: how bright and how full of contrast they look, how much light they mirror, and whether it has a tint. For this it takes evenly coloured areas with sharp edges, a quarter of the picture at a time, and remembers the last three looks at the whole picture. The colours it looks for follow the result. A sudden change counts at once, small ones only if they last. During a flash nothing is measured, and what was remembered is dropped.
 3. **The edges.** The search takes a single frame, evens out the light and finds all edges. Then it lays the exact outline of the part on them: every side it can lie on, in every direction. The shape comes from the LDraw parts library. A side counts as more likely the lower the part lies on it; what hardly holds, like a brick that leans on a stud below it, is tried too. This is the bulk of the work, and the graphics processor does it.
 4. **The colours.** For every place that is left, it compares the pixels inside the outline with the colour of the part, and those outside with the table and with other colours. This does not depend on closed edges, because the edge between two touching bricks of the same colour is often invisible. There are usually several ways to lay a part on the same spot. All of them are judged, and the best one counts. How much each clue is worth was learned from tables on which it is known what lies where, see "Train the search".
-5. **Look-alikes.** Other parts of the set with such a colour are laid over the same place, larger and smaller ones, down to 40 % of its size. Each of them counts once, in the way it fits best; larger ones are tried on every side they can lie on. Parts from bags that are not open now are taken to be there ten times less often than their looks say (`unexpected` in `Finder.swift`). Only if none of them fits about as well is the light a solid one. Nothing lights up on the orange cable but the cable itself, because its ends look like an axle from above.
+5. **Look-alikes.** Other parts of the set with such a colour are laid over the same place, larger and smaller ones, down to 40 % of its size. Each of them counts once, in the way it fits best; larger ones are tried on every side they can lie on. Parts from bags that are not open now are taken to be there ten times less often than their looks say (`unexpected` in `Finder.swift`). Only if none of them fits about as well is the light a solid one. A small piece has so little outline that it could always be nothing at all, for example a corner of something larger. Where plain table is all around a place, that is ruled out, and only the question remains which part it is (`nothingApart` in `Finder.swift`). Nothing lights up on the orange cable but the cable itself, because its ends look like an axle from above.
 6. **Clear pieces.** The table and the edges underneath shine through them, so they are judged with weights of their own. If a larger clear part of the set fits there too, the smaller one is probably just a corner of it.
 7. **The flash.** It is only used if room light does not show as many certain places as the open page needs. The photo and the live picture are then judged together: a place gets all points for what the photo shows, and 40 % of those for what the live picture shows there. Where two bricks of the same colour touch, one of the pictures often shows the edge between them and the other does not. One photo serves all pages and clicks until 2 % of the picture has changed, which is about seven plates 2 × 3. Until then, only the spots where something was taken or moved are judged by the live picture alone. If pieces are still missing after the photo, the live picture is searched once more by itself: now and then it clearly shows a piece that the flash does not. Such a piece gets a dashed light.
 
@@ -220,18 +222,19 @@ Without the file `Config/storage.json` next to the app, nothing is kept, and Cal
 ## What to expect
 
 - **Manual:** only the building pages are analysed (10 to 201 in set 10367). Covers, advertising and explanations are just shown. Of the 1,170 pieces in the parts boxes, 1,081 (92 %) can be clicked in a drawing. The rest can be clicked in the box itself. A third of them are clear orange pieces, which are hard to tell from what shines through them.
-- **Camera:** tested on five tables, each with the bricks of one bag, by asking for every part of that bag. How high the camera is matters most:
+- **Camera:** tested on six tables, each with the bricks of one bag, by asking for every part of that bag. How high the camera is matters most:
 
   | Table | Camera | Pieces | Solid light | Dashed | Dark | Lights on something else |
   |---|---|---|---|---|---|---|
   | bag 5, three times | 30 to 31 cm | 280 | 254 (91 %) | 11 | 15 | 8 dashed |
   | bag 6, with many clear pieces | 39 cm | 114 | 77 (68 %) | 8 | 29 | 1 solid, 1 dashed |
   | bag 7, with many small pieces | 39 cm | 124 | 56 (45 %) | 13 | 55 | 1 solid, 6 dashed |
+  | bag 8, nearly all black, in a pile | 39 cm | 131 | 41 (31 %) | 8 | 82 | 1 solid, 2 dashed |
 
-  A few pieces look like either of two kinds and are counted for both. The search has learned its numbers from the first two rows, and its rules were improved with the help of the third.
+  A few pieces look like either of two kinds and are counted for both. Of bag 8, two more solid lights lie at the edge of the pile, where it was not noted which piece is which. The search has learned its numbers from the first two rows, and its rules were improved with the help of the other two.
 - **Two tables saved in the app on 29 December:** 54 of 61 pieces get a solid light. One solid and two dashed lights are on something else. The search has learned no numbers from them, but its rules were improved with their help.
 - **Other tables:** on another table, 71 of 101 labelled pieces get a solid light and 6 a dashed one, and 2 dashed lights are on something else. On four tables saved in the app on 28 December, 108 of 137 marked pieces get a light, 98 of them a solid one.
-- **What stays dark:** mostly small pieces when the camera is high, and pieces that lie on a narrow side, half under others, or in a deep shadow. White bricks are hard to see on a white table; the set has three.
+- **What stays dark:** mostly small pieces when the camera is high, black pieces that touch or cover other black ones, and pieces that lie on a narrow side, half under others, or in a deep shadow. White bricks are hard to see on a white table; the set has three.
 - **Flash:** counting every kind on each of the first four tables, 91 of 172 needed it. For the others, the live picture is enough.
 - **Time:** on an M2, everything the open page needs is found after 3 to 4 seconds, or 5 to 6 if it takes a photo with flash. The next pages take up to 2 seconds, because much is known by then; if pieces are missing, the live picture is searched after that. After that, a piece lights up about 0.1 seconds after the pointer has come to rest on it.
 - **Look-alikes:** some parts look the same from above, for example a plate 1 × 2 and a tile 1 × 2 that lie upside down. They get a dashed light, or none.
@@ -295,7 +298,7 @@ Measured on an M2 with 16 GB:
 | Numbers in use, solid pieces | 10 minutes to collect, 12 seconds to learn | 8, of four tables | 3.7 MB |
 | Numbers in use, clear pieces | 40 seconds to collect, half a minute to learn and compare | 10, of five tables | 4.7 MB, 3.7 of them the same as above |
 | Learning from everything known so far | 16 minutes to collect, 2 to learn and compare | 28, of 16 tables | 13 MB |
-| All 114 tests | 3 to 5 minutes, most of it for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
+| All 115 tests | 3 to 5 minutes, most of it for the four labelled tables | 14, of seven tables | 6.7 MB, and 164 MB for the manual and the parts library |
 
 Collecting writes up to 18 MB of numbers, which are no longer needed after that. A saved table takes about 1.5 MB on the other computer.
 

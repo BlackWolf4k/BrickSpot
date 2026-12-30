@@ -2,7 +2,7 @@
 import Foundation
 
 /// What macOS writes into an app's settings by itself, such as the last folder whenever somebody chooses a file. All of that begins with "NS". The
-/// Release saves nothing, so it does not leave this behind either.
+/// Release only saves the place in the manual, so it does not leave this behind.
 struct SystemNotes {
     private let app: String, file: URL
     private let before: [String: Any]
@@ -21,8 +21,8 @@ struct SystemNotes {
         let now = Self.settings(of: app)
         for key in Set(before.keys).union(now.keys) where key.hasPrefix("NS") && !Self.isSame(before[key], now[key]) { CFPreferencesSetAppValue(key as CFString, before[key] as CFPropertyList?, app as CFString) }
         CFPreferencesAppSynchronize(app as CFString)
-        // Without anything in it, macOS would leave an empty file.
-        if !wasThere, Self.settings(of: app).isEmpty { try? FileManager.default.removeItem(at: file) }
+        // Without anything in it, macOS would leave an empty file. With the bookmark in it, the file has to stay, whatever was found.
+        if !wasThere, Settings.bookmark == nil, Self.settings(of: app).isEmpty { try? FileManager.default.removeItem(at: file) }
     }
 
     private static func settings(of app: String) -> [String: Any] {
