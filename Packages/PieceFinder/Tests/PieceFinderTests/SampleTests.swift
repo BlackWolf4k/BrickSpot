@@ -37,7 +37,7 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
 
     @Test(arguments: heights.keys.sorted()) func piecesOnARealTable(name: String) throws {
         let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures(name), places = try places(name), unclear = places.filter { $0.elements.contains("?") }
-        let camera = try #require(finder.survey(flash, isFlash: true))
+        let camera = try #require(finder.survey(flash, isFlash: true)?.camera)
         let room = Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), flashed = Look(flash, isFlash: true, camera: camera, room: room, light: finder.light(in: flash, isFlash: true))
         #expect(abs(camera.distance / Self.heights[name]! - 1) < 0.012 && camera.tilt < 3)
         // As in the app, for a step that needs one of each: the flash is for parts that room light shows no sure place of.
@@ -58,6 +58,17 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(Double(lit) > Self.shares[name]! * Double(wanted.count) && Double(wrong.count) < 0.06 * Double(right) && Double(flashes) < 0.8 * Double(wanted.count))
     }
 
+    /// Nothing is taken for granted: every picture tells by itself how high the camera is, and corrects what was believed before.
+    @Test(arguments: heights.keys.sorted()) func heightOfARealTable(name: String) throws {
+        let (_, finder) = try #require(Self.kit), (live, flash, _) = try pictures(name), right = Self.heights[name]!
+        for (photo, isFlash, k) in [(live, false, 0), (live, false, 0.8), (flash, true, 1.25)] as [(Photo, Bool, Float)] {
+            var known: TableCamera?
+            if k > 0 { known = Self.camera(photo, name); known!.distance *= k }
+            let new = try #require(finder.survey(photo, isFlash: isFlash, known: known)), c = new.camera
+            #expect(new.isSure && abs(c.distance / right - 1) < 0.022 && c.tilt < 3.5, "\(c.distance) mm, \(c.tilt)°, known \(known?.distance ?? 0), flash \(isFlash)")
+        }
+    }
+
     private static func camera(_ p: Photo, _ name: String) -> TableCamera {
         TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(-0.022, 0.002, -1)), distance: heights[name]!)
     }
@@ -71,7 +82,7 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
 
     /// Clear orange shows the table, other pieces and its own edges further down.
     @Test func clearPiecesAreFound() throws {
-        let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures("11"), places = try places("11"), camera = try #require(finder.survey(flash, isFlash: true))
+        let (numbers, finder) = try #require(Self.kit), (live, flash, _) = try pictures("11"), places = try places("11"), camera = try #require(finder.survey(flash, isFlash: true)?.camera)
         let look = Look(flash, isFlash: true, camera: camera, room: Look(live, isFlash: false, camera: camera, light: finder.light(in: live, isFlash: false)), light: finder.light(in: flash, isFlash: true))
         var right = 0, wrong = 0
         for n in ["6514005", "6514064", "6507986"] {
@@ -98,11 +109,11 @@ private let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         let (numbers, finder) = try #require(Self.kit), (live, _, _) = try pictures("10"), camera = Self.camera(live, "10"), light = finder.light(in: live, isFlash: false)
         let ids = Set(try places("10").flatMap(\.elements)).sorted().compactMap { numbers.firstIndex(of: $0) }.prefix(12)
         func words(_ id: Int, _ look: Look) -> String { finder.find(id, in: look).map { "\($0.middle) \($0.score) \($0.chance)" }.joined(separator: ", ") }
-        let look = Look(live, isFlash: false, camera: camera, light: light), alone = ids.map { words($0, look) }, stand = finder.survey(live, isFlash: false, known: camera)
+        let look = Look(live, isFlash: false, camera: camera, light: light), alone = ids.map { words($0, look) }, stand = finder.survey(live, isFlash: false, known: camera)?.camera
         let fresh = Look(live, isFlash: false, camera: camera, light: light)
         await withTaskGroup(of: Bool.self) { group in
             for (id, right) in zip(ids, alone) { group.addTask { words(id, fresh) == right } }
-            group.addTask { finder.survey(live, isFlash: false, known: camera) == stand }
+            group.addTask { finder.survey(live, isFlash: false, known: camera)?.camera == stand }
             group.addTask { (0..<5).allSatisfy { _ in finder.light(in: live, isFlash: false) == light } }
             for await isSame in group { #expect(isSame) }
         }

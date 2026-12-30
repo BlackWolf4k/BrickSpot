@@ -16,10 +16,10 @@ public final class Finder: Sendable {
         func hasShape(of o: Part) -> Bool { shape != nil && shape?.title == o.shape?.title && shape?.corners.count == o.shape?.corners.count && shape?.isClear == o.shape?.isClear }
 
         /// `title` and `mesh` as in the part library.
-        init(id: Int, title: String, mesh: Mesh?, color: Int, quantity: Int, isClear: Bool = false) {
+        init(id: Int, title: String, mesh: Mesh?, color: Int, quantity: Int, isClear: Bool = false, isPrinted: Bool = false) {
             self.id = id; self.color = color; self.quantity = quantity
             isFlexible = title.firstMatch(of: /Flexible|Cable|String|Hose/) != nil
-            shape = isFlexible ? nil : mesh.flatMap { Shape(title: title, mesh: $0, isClear: isClear) }
+            shape = isFlexible ? nil : mesh.flatMap { Shape(title: title, mesh: $0, isClear: isClear, isPrinted: isPrinted) }
         }
 
         /// Whether it can be looked for at all.
@@ -58,7 +58,7 @@ public final class Finder: Sendable {
         let parts = Parallel.map(kit.count) { k -> Part in
             let e = library.element(kit[k].number)
             return Part(id: kit[k].id, title: e.map { library.title(of: $0.file) } ?? "", mesh: e.flatMap { library.mesh($0.file) }, color: e?.color ?? -1, quantity: kit[k].quantity,
-                        isClear: e.flatMap { library.palette[$0.color] }?.isClear ?? false)
+                        isClear: e.flatMap { library.palette[$0.color] }?.isClear ?? false, isPrinted: e?.isPrinted ?? false)
         }
         self.init(parts: parts, palette: library.palette)
     }
@@ -89,7 +89,7 @@ public final class Finder: Sendable {
         guard contrary < (look.source == .flash ? 0.5 : 0.66) + (shape.isClear ? 0.15 : 0) else { return -9 }
         let sum = pow(60 / size, 0.25) * zip(w.traits, t).reduce(0) { $0 + $1.0 * $1.1 }
         let lean = simd_length(f.tilt) * 180 / .pi, leans: Float = lean > 0.05 || abs(f.rise) > 0.05 ? 1 : 0
-        let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].chance)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
+        let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].alike)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
         return sum + zip(w.extra, more).reduce(0) { $0 + $1.0 * $1.1 }
     }
 
@@ -314,24 +314,28 @@ public final class Finder: Sendable {
     /// How much still speaks for nothing at all, where a piece seems to lie apart from the others; 1 elsewhere.
     private static let nothingApart: Float = 0.05
 
-    /// Whether a piece would lie apart from all others there: its whole outline can be seen, and next to it there is only the table. A small piece
+    /// Whether a piece would lie apart from all others there: its whole outline can be seen, and around it there is only the table. A small piece
     /// shows little that speaks for it, and in a pile the same lines may belong to something larger. Here they cannot. Some piece of just this shape
     /// lies there, and only which one is open.
     private func isApart(_ s: Sighting, in look: Look) -> Bool {
-        let scene = look.scene, table = evidence(nil, in: look), own = evidence(parts[s.part].color, in: look)
+        let scene = look.scene, table = evidence(nil, in: look), own = evidence(parts[s.part].color, in: look), bare = [scene.bare] + (look.inRoomLight.map { [$0.scene.bare] } ?? [])
         // What looks like the table itself cannot be told from it.
         guard own.ofTable < -1.5 else { return false }
+        /// Right beside a piece there may be a narrow shadow, or a shine from its walls, but hardly ever in both lights.
+        func isFree(_ q: SIMD2<Float>) -> Bool {
+            guard q.x >= 0, q.y >= 0, Int(q.x) < scene.width, Int(q.y) < scene.height else { return false }
+            let i = Int(q.y) * scene.width + Int(q.x)
+            return table[i] > max(0, own[i]) || bare.contains { $0[i] }
+        }
         var all: Float = 0, seen: Float = 0, free: Float = 0
         for p in s.fit.view.outline {
-            let q = p.at + scene.center, o = q + p.normal * 4
+            let q = p.at + scene.center
             all += p.length
             seen += min(1, scene.line(near: q, p.normal, reach: 2).clarity / 0.6) * p.length
-            guard o.x >= 0, o.y >= 0, Int(o.x) < scene.width, Int(o.y) < scene.height else { continue }
-            let i = Int(o.y) * scene.width + Int(o.x)
-            if table[i] > max(0, own[i]) { free += p.length }
+            if isFree(q + p.normal * 4) || isFree(q + p.normal * 6) || isFree(q + p.normal * 8) { free += p.length }
         }
-        // Where a tenth of it touches something, that is often just a piece of which this is a part.
-        return free > 0.9 * all && seen > 0.85 * all
+        // Where more of it touches something, that is often just a piece of which this is a part.
+        return free > 0.85 * all && seen > 0.85 * all
     }
 
     /// From which chance on a place counts as sure. What colours look like in room light that were never seen on a table is anybody's guess.

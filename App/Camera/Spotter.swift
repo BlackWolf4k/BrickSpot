@@ -14,13 +14,13 @@ final class Spotter {
         case looking
         /// Once more, with the flash.
         case flashing
-        /// Finding out how the camera stands, which has to be done once.
+        /// Finding out how high the camera stands, at the beginning and whenever it may have been moved.
         case measuring
         case dark
         /// The iPhone has paused its camera, and only shows a still picture.
         case paused
-        /// Nothing to go by: no bricks in the picture.
-        case empty
+        /// Nothing to go by: no bricks in the picture, or too few on their own to tell how high the camera is.
+        case empty, lost
         /// The part library, which knows the shapes, is missing.
         case blind
         case done
@@ -165,7 +165,7 @@ final class Spotter {
     /// How many parts are in the bags that are open.
     var openPartCount: Int { openBags?.count ?? 0 }
     /// How the camera stands, in words.
-    var standing: String { camera.stand?.camera.map { String(format: "%.0f mm, %.1f°", $0.distance, $0.tilt) } ?? "unknown" }
+    var standing: String { (camera.stand?.camera.map { String(format: "%.0f mm, %.1f°", $0.distance, $0.tilt) } ?? "unknown") + (camera.stand?.isSure == true ? "" : ", not sure") }
     /// How the light falls on the table, in words.
     var shining: String { String(format: "level %+.2f contrast %.2f haze %+.3f, searched with %+.2f %.2f %+.3f", meter.light.level, meter.light.contrast, meter.light.haze, lighting.level, lighting.contrast, lighting.haze) }
     #endif
@@ -301,7 +301,7 @@ final class Spotter {
     func showSample(_ step: Int) {
         // What is still being measured belongs to the one before.
         survey?.cancel()
-        camera.stand?.isFresh = false
+        camera.stand?.doubt()
         camera.showSample(step)
         for q in quests { q.startAnew() }
         forgetTable()
@@ -407,11 +407,15 @@ final class Spotter {
         // The last photo with flash still shows whatever has not been touched since.
         var photo = seen?.photo
         if let p = photo, glance.changes(since: p.glance).share() > Self.upheaval { photo = nil }
-        if let old = seen, glance.changes(since: old.glance).share() > Self.upheaval {
+        if let old = seen, glance.changes(since: old.glance).share() > Self.upheaval || glance.hasMoved(since: old.glance) {
             memory.forget()
+            progress.isDone = false
             forgetPickups()
             isPhotoSettled = false
             photo = nil
+            // If that was the camera, everything has another size now.
+            survey?.cancel()
+            camera.stand?.doubt()
         }
         // The first time, this is quicker than waiting for the next measurement.
         if !s.isDark { meter = await Self.measured(meter, frame, finder) }
@@ -422,7 +426,7 @@ final class Spotter {
         memory.begin(glance)
         seen = s
         hasNews()
-        if s.views.isEmpty { obstacle = s.isDark ? .dark : .empty } else { isInSight() }
+        if !s.views.isEmpty { isInSight() } else { obstacle = s.isDark ? .dark : await Self.isBare(picture) ? .empty : .lost }
         count()
         return true
     }
@@ -433,6 +437,7 @@ final class Spotter {
     /// Whatever was found is out of date, although the pictures are not.
     private func searchAnew(_ s: Seen) {
         memory.forget()
+        progress.isDone = false
         if let photo = s.photo {
             memory.begin(photo.glance)
             memory.flash()
@@ -489,7 +494,9 @@ final class Spotter {
     /// The same for everything the open page needs, but only once for each page, and again if the pile was swept. One part that is not in sight is
     /// reason enough, and the photo then serves all the others too.
     private func needsFlash(_ feed: any TableFeed) -> Bool {
-        guard !isPhotoSettled, usesFlash, feed.hasFlash, let s = seen, !s.views.isEmpty, !s.isFlashed, !s.hasGoodPhoto else { return false }
+        guard !isPhotoSettled, usesFlash, feed.hasFlash, let s = seen, !s.isFlashed, !s.hasGoodPhoto else { return false }
+        // Edges are sharper with the flash, which may tell how high the camera is where room light does not.
+        if s.views.isEmpty { return obstacle == .lost && !needs.isEmpty }
         return needs.contains { !shapeless.contains($0.element) && isShort($0) && memory.errand(for: $0.element, isFlash: false) == nil }
     }
 
@@ -518,8 +525,7 @@ final class Spotter {
             if usesFlash, seen?.views.isEmpty == false { isPhotoSettled = true }
             progress.isDone = true
         }
-        // The camera may have been moved since it was last measured.
-        if camera.stand?.isFresh == false, let v = seen?.views.first { measure(v, finder) }
+        if camera.stand?.isFresh == false, let v = seen?.views.first { measureAgain(v, finder) }
     }
 
     /// Searches a picture for some parts.
@@ -574,8 +580,10 @@ final class Spotter {
             if !isLast, after.changes(since: before).share() > 0.01 { continue }
             guard let (picture, new) = await Self.laidOver(still, frame, mapping) else { return }
             mapping = new
-            // Every photo tells more precisely how the camera stands.
+            // Every photo tells more precisely how the camera stands, and the first one has to do so before anything is searched in it.
             camera.stand?.isFresh = false
+            if camera.stand?.isExact != true { await measure(picture, isFlash: true, focal: still.equivalentFocal, isQuick: false, finder) }
+            guard !Task.isCancelled else { return }
             // Room light may show what the flash does not, and helps to tell colours apart, as long as it is still the same table.
             let changes = after.changes(since: s.glance)
             if changes.share() > 0.001 {
@@ -586,7 +594,11 @@ final class Spotter {
                 guard !Task.isCancelled else { return }
                 memory.begin(after)
             }
-            guard let look = await look(picture, isFlash: true, focal: still.equivalentFocal, room: await roomLook(s), finder), !Task.isCancelled else { return }
+            if s.views.isEmpty, camera.stand?.camera != nil, let p = await Self.photo(frame), let room = await look(p, isFlash: false, focal: nil, finder) { s.views = [View(picture: p, isFlash: false, look: room, glance: s.glance)] }
+            // The photo says which of the places that room light has shown so far are right, even if the camera stands a little differently.
+            let room = await roomLook(s)
+            if let room, let i = s.views.firstIndex(where: { !$0.isFlash }) { s.views[i] = View(picture: s.views[i].picture, isFlash: false, look: room, glance: s.views[i].glance) }
+            guard let look = await look(picture, isFlash: true, focal: still.equivalentFocal, room: room, finder), !Task.isCancelled else { return }
             s.views = [View(picture: picture, isFlash: true, look: look, glance: s.glance)] + s.views.filter { !$0.isFlash }
             memory.flash()
             seen = s
@@ -594,14 +606,23 @@ final class Spotter {
         }
     }
 
-    /// Prepares a picture for the search, and first finds out how the camera stands if that is not known yet.
+    /// What most likely lies on the table: everything from the open bags, or at least what the open page needs.
+    private var likely: Set<Int>? { openBags ?? (needs.isEmpty ? nil : Set(needs.map(\.element))) }
+
+    /// Finds out how high the camera stands and how much it is tilted, or whether that is still as it was. Everything is searched in the size that
+    /// follows from this, so it comes first.
+    private func measure(_ picture: Photo, isFlash: Bool, focal: Float?, isQuick: Bool = true, _ finder: Finder) async {
+        guard let stand = camera.stand else { return }
+        obstacle = .measuring
+        let focal = stand.camera?.focal ?? TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? camera.feed?.equivalentFocal ?? 26)
+        let new = await Self.survey(picture, isFlash, focal, stand.camera, isTrusted: stand.isSure && !stand.isInDoubt, isQuick: isQuick, expected: likely, finder)
+        // Whoever asks for something else meanwhile does not move the camera.
+        if camera.stand?.source == stand.source, camera.stand?.era == stand.era { camera.stand?.set(new, isFlash: isFlash) }
+    }
+
+    /// Prepares a picture for the search, and first makes sure how the camera stands.
     private func look(_ picture: Photo, isFlash: Bool, focal: Float?, room: Look? = nil, _ finder: Finder) async -> Look? {
-        if camera.stand?.camera == nil {
-            obstacle = .measuring
-            let focal = TableCamera.focal(width: picture.width, height: picture.height, equivalent: focal ?? camera.feed?.equivalentFocal ?? 26)
-            guard let new = await Self.survey(picture, isFlash, focal, nil, expected: openBags, finder) else { return nil }
-            camera.stand?.set(new)
-        }
+        if camera.stand?.camera == nil || camera.stand?.isInDoubt == true { await measure(picture, isFlash: isFlash, focal: focal, finder) }
         guard let stand = camera.stand?.camera, !Task.isCancelled else { return nil }
         // A flash photo tells itself how bright the flash was.
         return await Self.look(picture, isFlash, stand, room, light: isFlash ? await Self.light(in: picture, finder) : lighting)
@@ -625,14 +646,14 @@ final class Spotter {
         }
     }
 
-    /// Finds out in the background whether the camera still stands as it did. If not, everything is searched again.
-    private func measure(_ v: View, _ finder: Finder) {
+    /// Finds out in the background exactly how the camera stands. If that makes a difference, everything is searched again.
+    private func measureAgain(_ v: View, _ finder: Finder) {
         guard let known = camera.stand?.camera else { return }
         camera.stand?.isFresh = true
         survey?.cancel()
         survey = Task(priority: .utility) {
-            guard let new = await Self.survey(v.picture, v.isFlash, known.focal, known, expected: openBags, finder), !Task.isCancelled else { return }
-            camera.stand?.set(new)
+            let new = await Self.survey(v.picture, v.isFlash, known.focal, known, isQuick: false, expected: likely, finder)
+            if !Task.isCancelled { camera.stand?.set(new, isFlash: v.isFlash) }
         }
     }
 
@@ -812,9 +833,11 @@ final class Spotter {
     @concurrent private static func look(_ p: Photo, _ isFlash: Bool, _ camera: TableCamera, _ room: Look? = nil, light: TableLight) async -> Look { Look(p, isFlash: isFlash, camera: camera, room: room, light: light) }
     @concurrent private static func light(in flash: Photo, _ finder: Finder) async -> TableLight { finder.light(in: flash, isFlash: true) }
     @concurrent private static func measured(_ meter: LightMeter, _ frame: CVPixelBuffer, _ finder: Finder) async -> LightMeter { finder.follow(meter, frame) }
-    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, expected: Set<Int>?, _ finder: Finder) async -> TableCamera? {
-        finder.survey(p, isFlash: isFlash, focal: focal, known: known, expected: expected)
+    @concurrent private static func survey(_ p: Photo, _ isFlash: Bool, _ focal: Float, _ known: TableCamera?, isTrusted: Bool = false, isQuick: Bool, expected: Set<Int>?, _ finder: Finder) async -> Survey? {
+        finder.survey(p, isFlash: isFlash, focal: focal, known: known, isTrusted: isTrusted, isQuick: isQuick, expected: expected)
     }
+
+    @concurrent private static func isBare(_ p: Photo) async -> Bool { p.isBare }
 
     @concurrent private static func photo(_ frame: CVPixelBuffer) async -> Photo? { Photo(frame) }
 

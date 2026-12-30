@@ -10,6 +10,9 @@ public struct Shape: Sendable {
         let turn: simd_quatf
         /// Share of throws that end up like this.
         public fileprivate(set) var chance: Float
+        /// Share of those that look almost like this from above, whichever of its sides that is. A pin that rolls comes to rest on one of many, and
+        /// each of them is rare by itself.
+        public fileprivate(set) var alike: Float = 0
         /// How high its middle and its highest point are above the table.
         let height: Float, top: Float
         /// Length and width of what it covers, in millimetres.
@@ -21,6 +24,8 @@ public struct Shape: Sendable {
     public let title: String
     /// Made of clear plastic, so that the edges further down shine through.
     public let isClear: Bool
+    /// Something is printed on it, and only its form is known.
+    public let isPrinted: Bool
     /// Different for every shape, as long as the program runs.
     let id: Int32
     private static let count = Mutex<Int32>(0)
@@ -35,17 +40,21 @@ public struct Shape: Sendable {
     let dents: [(at: SIMD3<Float>, up: SIMD3<Float>)]
     /// Direction each triangle faces.
     let normals: [SIMD3<Float>]
+    /// Whether it is part of a rounded surface. There, shiny plastic mirrors lamps with edges as sharp as those of the piece itself.
+    let isRounded: [Bool]
     public private(set) var poses: [Pose]
+    private let fronts = Kept<Int, Front>()
     /// Largest distance from the middle.
     let radius: Float
     /// How much it covers at most, in square millimetres.
     var spread: Float { poses.map { $0.size.x * $0.size.y }.max() ?? 0 }
 
-    public init?(title: String, mesh: Mesh, isClear: Bool = false) {
+    public init?(title: String, mesh: Mesh, isClear: Bool = false, isPrinted: Bool = false) {
         guard mesh.corners.count >= 12 else { return nil }
         let plain = mesh.edges.count / 2, mesh = mesh.withDents()
         self.title = title
         self.isClear = isClear
+        self.isPrinted = isPrinted
         id = Self.count.withLock { $0 += 1; return $0 }
         // Parts are thin-walled, so the middle of the surface is close to the centre of gravity.
         var sum = SIMD3<Float>.zero, total: Float = 0
@@ -71,16 +80,90 @@ public struct Shape: Sendable {
             let n = simd_cross(mesh.corners[3 * t + 1] - mesh.corners[3 * t], mesh.corners[3 * t + 2] - mesh.corners[3 * t]), size = simd_length(n)
             return size > 0 ? n / size : SIMD3(0, 0, 1)
         }
+        isRounded = Self.rounded(corners, normals, edges)
         radius = corners.map { simd_length($0) }.max()!
         poses = []
         for p in Self.restingPoses(corners) {
             if let k = poses.firstIndex(where: { isSame($0, p) }) { poses[k].chance += p.chance } else { poses.append(p) }
         }
-        poses.sort { $0.chance > $1.chance }
+        for k in poses.indices { poses[k].alike = min(1, poses.indices.reduce(0) { $1 == k || isAlike(poses[k], poses[$1]) ? $0 + poses[$1].chance : $0 }) }
+        poses = Array(poses.filter { $0.chance > 0.012 }.sorted { $0.chance > $1.chance }.prefix(8))
         for k in poses.indices {
             guard let v = PieceView(self, Placement(turn: poses[k].turn, at: SIMD3(0, 0, poses[k].height)), Overhead(focal: 660, distance: 300)) else { continue }
             poses[k].askew = Float(v.outline.filter { min(abs($0.normal.x), abs($0.normal.y)) > 0.2 }.count) / Float(max(1, v.outline.count))
         }
+    }
+
+    /// What can be seen of a part from above when it lies on one of its sides, wherever that is on the table: some of its triangles, and some of its
+    /// edges. Most of the others are inside it or below it.
+    struct Front: Sendable { let triangles: [Int32], corners: [SIMD3<Float>], edges: [Int] }
+
+    func front(_ pose: Int) -> Front {
+        fronts[pose, {
+            let p = poses[pose], turn = simd_float3x3(p.turn), camera = Overhead(focal: 1200, distance: 300), all = corners.map { turn * $0 }, ends = edges.map { turn * $0 }
+            var isSeen = [Bool](repeating: false, count: normals.count), isEdgeSeen = [Bool](repeating: isClear, count: edges.count / 2)
+            // From straight above to as far aside as a camera sees, all around.
+            for (away, count) in [(Float(0), 1), (70, 5), (140, 7), (210, 9)] { for k in 0..<count {
+                let way = Float(k) * 2 * .pi / Float(count), at = SIMD3(away * cos(way), away * sin(way), p.height)
+                func project(_ c: SIMD3<Float>) -> SIMD3<Float> { let q = c + at, s = camera(q); return SIMD3(s.x, s.y, q.z) }
+                var points = all.map(project), low = SIMD3<Float>(repeating: .infinity), high = -low
+                for c in points { low = simd_min(low, c); high = simd_max(high, c) }
+                low = low.rounded(.down) - 2; high = high.rounded(.up) + 2; low.z = 0
+                let w = Int(high.x - low.x), h = Int(high.y - low.y)
+                guard w < 2400, h < 2400 else { continue }
+                for i in points.indices { points[i] -= low }
+                var raster = Raster(width: w, height: h)
+                raster.draw(points)
+                for t in raster.triangle where t >= 0 { isSeen[Int(t)] = true }
+                for e in isEdgeSeen.indices where !isEdgeSeen[e] {
+                    let a = project(ends[2 * e]) - low, b = project(ends[2 * e + 1]) - low, steps = max(1, Int(max(abs(b.x - a.x), abs(b.y - a.y))))
+                    isEdgeSeen[e] = (0..<steps).contains { i in
+                        let c = a + (b - a) * ((Float(i) + 0.5) / Float(steps)), x = Int(c.x), y = Int(c.y)
+                        return (y - 1...y + 1).contains { v in (x - 1...x + 1).contains { u in raster.nearness[v * w + u] < c.z + 0.3 } }
+                    }
+                }
+            } }
+            let seen = isSeen.indices.filter { isSeen[$0] }
+            return Front(triangles: seen.map(Int32.init), corners: seen.flatMap { [corners[3 * $0], corners[3 * $0 + 1], corners[3 * $0 + 2]] }, edges: isEdgeSeen.indices.filter { isEdgeSeen[$0] })
+        }]
+    }
+
+    /// Which triangles go over into another one at an angle, but without an edge.
+    private static func rounded(_ corners: [SIMD3<Float>], _ normals: [SIMD3<Float>], _ edges: [SIMD3<Float>]) -> [Bool] {
+        func side(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> [SIMD3<Int32>] {
+            let p = SIMD3<Int32>(a * 50, rounding: .toNearestOrAwayFromZero), q = SIMD3<Int32>(b * 50, rounding: .toNearestOrAwayFromZero)
+            return (p.x, p.y, p.z) < (q.x, q.y, q.z) ? [p, q] : [q, p]
+        }
+        let sharp = Set(stride(from: 0, to: edges.count, by: 2).map { side(edges[$0], edges[$0 + 1]) })
+        var first: [[SIMD3<Int32>]: Int] = [:], out = [Bool](repeating: false, count: normals.count)
+        for t in normals.indices { for e in 0..<3 {
+            let s = side(corners[3 * t + e], corners[3 * t + (e + 1) % 3])
+            guard s[0] != s[1], !sharp.contains(s) else { continue }
+            guard let o = first[s] else { first[s] = t; continue }
+            // Some triangles of a part face the wrong way.
+            let along = abs(simd_dot(normals[t], normals[o]))
+            if along < 0.9995, along > 0.6 { out[t] = true; out[o] = true }
+        } }
+        return out
+    }
+
+    /// Whether the part looks almost the same from above on two of its sides, however it is turned: it covers the same, and most lines on it are in
+    /// the same places.
+    private func isAlike(_ a: Pose, _ b: Pose) -> Bool {
+        guard simd_reduce_max(simd_abs(a.size - b.size)) < 1.2, abs(a.top - b.top) < 1, abs(a.height - b.height) < 1 else { return false }
+        func view(_ p: Pose, _ yaw: Float) -> (all: PieceView, patch: Patch)? {
+            PieceView(self, Placement(turn: simd_quatf(angle: yaw, axis: SIMD3(0, 0, 1)) * p.turn, at: SIMD3(0, 0, p.height)), Overhead(focal: 1000, distance: 300)).flatMap { v in
+                Patch(corner: SIMD2<Int32>(v.corner), width: v.width, height: v.height, isIn: v.triangles.map { $0 >= 0 }).map { (v, $0) }
+            }
+        }
+        func shares(_ a: (all: PieceView, patch: Patch), _ b: (all: PieceView, patch: Patch)) -> Bool {
+            let lines = (a.all.outline + a.all.inner).filter { $0.strength > 0.3 }, shift = b.patch.middle - a.patch.middle
+            return lines.count { b.all.hasLine(near: $0.at + shift, reach: 2) } > lines.count * 9 / 10
+        }
+        guard let own = view(a, 0), let other = view(b, 0) else { return false }
+        // Long ones can only lie one way or the other, round ones have to be tried all around. Pictures have y pointing down.
+        let turns = own.patch.form.x > 0.15 ? [0, .pi] : (0..<16).map { Float($0) * .pi / 8 }
+        return turns.contains { t in view(b, other.patch.turn - own.patch.turn + t).map { own.patch.likeness($0.patch) > 0.92 && shares(own, $0) && shares($0, own) } ?? false }
     }
 
     /// Whether the part looks just the same on two of its sides, from wherever one looks at it, when it is turned by a quarter or by half.
@@ -107,15 +190,16 @@ public struct Shape: Sendable {
         let all = steady + rests.filter { r in r.lift >= 0.01 && r.lift < firm && !steady.contains { simd_dot($0.normal, r.normal) > 0.978 } }
         let depths = all.map { r in points.map { simd_dot($0, r.normal) }.max()! }, least = depths.min() ?? 0
         let weights = zip(all, depths).map { sqrt($0.chance) * exp((least - $1) / settling) }, sum = max(1e-9, weights.reduce(0, +))
+        let rim = Set(sides.flatMap { [$0.corners.x, $0.corners.y, $0.corners.z] }).sorted().map { points[$0] }
         let out = zip(zip(all, depths), weights).map { r, weight -> Pose in
-            let turn = Self.turnDown(r.0.normal)
+            let turn = Self.straightened(Self.turnDown(r.0.normal), rim)
             var low = SIMD3<Float>(repeating: .infinity), high = -low
             for p in points { let q = turn.act(p); low = simd_min(low, q); high = simd_max(high, q) }
             let room = SIMD2(high.x - low.x, high.y - low.y)
             // Where it stands firmly it may always be found, however rarely it gets there.
             return Pose(turn: turn, chance: max(weight / sum, r.0.lift >= Self.firmly ? 0.02 : 0), height: r.1, top: r.1 + high.z, size: SIMD2(room.max(), room.min()))
         }
-        return out.filter { $0.chance > 0.012 }.sorted { $0.chance > $1.chance }.prefix(8).map { $0 }
+        return out.filter { $0.chance > 0.002 }.sorted { $0.chance > $1.chance }
     }
 
     /// How much higher the centre of gravity may be, in millimetres, for a side to be less likely by a factor of e. With this, the chances come
@@ -123,6 +207,21 @@ public struct Shape: Sendable {
     private static let settling: Float = 0.6
     /// How far the centre of gravity has to be lifted, in millimetres, to tip over a piece that stands firmly.
     private static let firmly: Float = 0.5
+
+    /// Turns a piece that lies askew until its long side runs along or across: what has rolled lies in any direction, and only so its sides can be
+    /// compared. `rim` are the points that it can stand on.
+    private static func straightened(_ turn: simd_quatf, _ rim: [SIMD3<Float>]) -> simd_quatf {
+        let flat = rim.map { let q = turn.act($0); return SIMD2(q.x, q.y) }
+        /// Room that it takes up.
+        func room(_ a: Float) -> Float {
+            let c = cos(a), s = sin(a)
+            var low = SIMD2<Float>(repeating: .infinity), high = -low
+            for p in flat { let q = SIMD2(c * p.x - s * p.y, s * p.x + c * p.y); low = simd_min(low, q); high = simd_max(high, q) }
+            return (high.x - low.x) * (high.y - low.y)
+        }
+        let best = (1..<90).map { Float($0) * .pi / 180 }.map { (angle: $0, room: room($0)) }.min { $0.room < $1.room }!
+        return best.room < 0.97 * room(0) ? simd_quatf(angle: best.angle, axis: SIMD3(0, 0, 1)) * turn : turn
+    }
 
     /// Turns a direction to point at the table.
     private static func turnDown(_ n: SIMD3<Float>) -> simd_quatf {

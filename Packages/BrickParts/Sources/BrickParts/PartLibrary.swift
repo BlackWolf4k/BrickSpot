@@ -12,6 +12,8 @@ public final class PartLibrary: @unchecked Sendable {
         public let color: Int
         /// Name of the file that holds its shape.
         public let file: String
+        /// Whether something is printed on it. Such parts have the number of the plain one, a "p", and one more number.
+        public var isPrinted: Bool { part.contains(/[0-9a-z]pr?[0-9]/) }
     }
 
     private let archive: Archive

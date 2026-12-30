@@ -121,7 +121,7 @@ extension Debug {
             let f = s.fit, v = f.view, shape = finder.parts[s.part].shape!
             let rim = Contour.around({ v.triangles[$1 * v.width + $0] >= 0 }, width: v.width, height: v.height).first ?? []
             return Candidate(part: s.part, middle: scene.photoPoint(v.middle + scene.center), outline: stride(from: 0, to: rim.count, by: max(1, rim.count / 40)).map { scene.photoPoint(rim[$0] + v.corner + scene.center) },
-                             score: s.score, tilt: simd_length(f.tilt) * 180 / .pi, rise: f.rise, chance: shape.poses[f.pose].chance,
+                             score: s.score, tilt: simd_length(f.tilt) * 180 / .pi, rise: f.rise, chance: shape.poses[f.pose].alike,
                              traits: scene.traits(v, shape, f.placement, finder.evidence(finder.parts[s.part].color, in: look), table: table).values)
         }
         return finder.sightings(k, in: look).enumerated().map { i, found in
@@ -138,11 +138,8 @@ extension Finder {
         guard let studs = Calibration(TableScene(photo), focal: TableCamera.focal(width: photo.width, height: photo.height))?.camera else { return print("no studs") }
         func show(_ title: String, _ c: TableCamera, _ more: String = "") { print(String(format: "  %@ %.1f mm (%.4f %.4f)", title, c.distance, c.up.x, c.up.y), more) }
         show("studs", studs)
-        for (outline, share) in [(0.7, 0.5), (0.6, 0.42)] as [(Float, Float)] {
-            let start = Date()
-            let m = measure(photo, isFlash, from: studs, outline: outline, share: share, most: 40)
-            show("pieces", m.camera, String(format: "offset %.2f px, %d of %d, fit %.2f, %.1f s", m.adjustment.offset, m.anchors, m.found, m.adjustment.fits.reduce(0, +) / Float(max(1, m.adjustment.fits.count)), Date().timeIntervalSince(start)))
-        }
+        let start = Date(), m = measure(photo, isFlash, from: studs)
+        show("pieces", m.camera, String(format: "offset %.2f px, %d of %d, fit %.2f, %.1f s", m.adjustment.offset, m.anchors, m.found, m.adjustment.fits.reduce(0, +) / Float(max(1, m.adjustment.fits.count)), Date().timeIntervalSince(start)))
     }
 }
 
@@ -219,7 +216,7 @@ extension Finder {
             (name, scale * r.reduce(0) { $0 + t[$1] * ($1 < w.traits.count ? w.traits[$1] : 0) }, scale * r.reduce(0) { $0 + t[$1] } * r.map { $0 < w.traits.count ? w.traits[$0] : 0 }.max()!)
         }
         let lean = simd_length(f.tilt) * 180 / .pi, leans: Float = lean > 0.05 || abs(f.rise) > 0.05 ? 1 : 0
-        let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].chance)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
+        let more = [-leans, -leans * lean / 10, -leans * abs(f.rise) / 10, log(max(0.02, shape.poses[f.pose].alike)) / 2, log(Float(part.quantity)) / 2, log(size / 60), 1]
         var out = [group("rim/table", 0..<5), group("rim/same", 5..<10), group("rim/other", 10..<15), group("faint", 15..<20), group("strong", 20..<25), group("studs", 25..<30), group("dents", 30..<35), group("stray", 35..<38), group("level", 38..<44), group("sides", 44..<50), group("bare", 50..<52), group("missing", 52..<54)]
         out.append(("lean", zip(w.extra[..<3], more[..<3]).reduce(0) { $0 + $1.0 * $1.1 }, 0))
         for (i, n) in [(3, "pose"), (4, "number"), (5, "size"), (6, "constant")] { out.append((n, w.extra[i] * more[i], i == 3 ? 0 : w.extra[i] * more[i])) }

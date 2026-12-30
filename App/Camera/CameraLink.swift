@@ -27,7 +27,7 @@ final class CameraLink {
     /// Those that the picture of an iPad's own camera needs because of the way the iPad is held.
     var hold = 0
     /// How it stands above the table.
-    @ObservationIgnored var stand: Stand?
+    var stand: Stand?
     /// What the user wants of the live picture; it counts from the next time the camera is switched on.
     var capture = Capture(Settings.value(captureKey) ?? []) { didSet { Settings.set(capture.numbers, for: Self.captureKey) } }
     private static let captureKey = "Capture"

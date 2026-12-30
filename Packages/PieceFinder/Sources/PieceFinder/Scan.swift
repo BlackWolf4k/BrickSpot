@@ -11,6 +11,8 @@ public struct SearchScene: Sendable {
     let center: SIMD2<Float>
     public let table: TableScene
     let edges: EdgeMap
+    /// Lines that speak against a piece that has none there. If the table is seen in two lights, both pictures have to show them.
+    private(set) var strays: Field<Float>
     /// Where nothing but the plain table shows, in patches of some size: neither glare on plastic nor the seam between two pieces.
     let bare: Field<Bool>
     let bank: LineBank
@@ -43,8 +45,18 @@ public struct SearchScene: Sendable {
         table = TableScene(turned, width: ow, height: oh, after: [.init("straighten", [Field(picture.pixels), turned], how, over: (ow, oh))])
         overhead = Overhead(focal: f, distance: camera.distance)
         edges = EdgeMap(table)
+        strays = edges.lines
         bare = Self.bare(table)
         bank = LineBank(edges)
+    }
+
+    /// Compares it with another picture of the same table, taken from the same place in another light. What only one of them shows is no line on a
+    /// piece, but a reflection or a shadow.
+    mutating func compare(with other: SearchScene) {
+        guard other.width == width, other.height == height else { return }
+        let both = Field<Float>(width * height)
+        Graphics.shared.run([.init("common", [edges.lines, other.edges.lines, both], SIMD2(UInt32(width), UInt32(height)), over: (width, height))])
+        strays = both
     }
 
     /// As in `Programs`.
@@ -318,7 +330,7 @@ extension SearchScene {
             var place = half.place(origin)
             place.z = pose.height
             let turn = simd_quatf(angle: Float(d.view) * 2 * .pi / Float(Self.views), axis: SIMD3(0, 0, 1)) * pose.turn
-            return PieceView(shape, Placement(turn: turn, at: place), half).flatMap { Pattern($0, origin: origin) }
+            return PieceView(shape, Placement(turn: turn, at: place), half, pose: d.pose).flatMap { Pattern($0, origin: origin) }
         }]
     }
 

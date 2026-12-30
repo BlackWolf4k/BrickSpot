@@ -2,12 +2,20 @@ import Foundation
 import PieceFinder
 import simd
 
-/// How a camera stands above the table, remembered between launches.
+/// How a camera stands above the table, as measured by the pieces in its pictures. What is remembered from the last launch only makes that quicker.
 struct Stand {
     let source: String
     private(set) var camera: TableCamera?
-    /// Checked since the camera was switched on, and since the last photo.
+    /// Whether enough pieces agreed on it.
+    private(set) var isSure = false
+    /// Whether the camera may have been moved since then, so that this has to be checked before anything is searched.
+    private(set) var isInDoubt = true
+    /// Whether a photo with flash has told it since then. Its edges are the sharpest.
+    private(set) var isExact = false
+    /// Measured with all care since then, and since the last photo.
     var isFresh = false
+    /// Grows whenever the camera may have been moved, so that a measurement can tell whether it is still about the same table.
+    private(set) var era = 0
 
     /// What is known only holds for live pictures of the same size.
     init(source: String, size: PictureSize) {
@@ -18,12 +26,27 @@ struct Stand {
         }
     }
 
-    mutating func set(_ new: TableCamera) {
-        // Every measurement is a little off, so what is known already counts as well.
-        var c = new
-        if let old = camera, old.center == new.center, !new.isNotably(differentFrom: old, by: 2) {
-            c.distance = (old.distance * 0.6 + new.distance * 0.4)
-            c.up = simd_normalize(old.up * 0.6 + new.up * 0.4)
+    /// The camera may have been moved.
+    mutating func doubt() { isInDoubt = true; isExact = false; isFresh = false; era += 1 }
+
+    /// Takes over what a picture has told; nothing if that was not enough to go by.
+    mutating func set(_ new: Survey?, isFlash: Bool) {
+        isInDoubt = false
+        guard let new else { return }
+        isSure = new.isSure
+        let wasExact = isExact
+        if isFlash, isSure { isExact = true }
+        // The quick check only says that nothing has changed.
+        if new.camera == camera { return }
+        var c = new.camera
+        if let old = camera, old.center == c.center, !c.isNotably(differentFrom: old, by: 2) {
+            // Shadows blur many edges in room light, so that it has nothing to add to what a photo with flash has told, nor the other way round.
+            if wasExact, !isFlash { return }
+            // Every measurement is a little off, so among equals, what is known already counts as well.
+            if wasExact || !isFlash {
+                c.distance = (old.distance * 0.6 + c.distance * 0.4)
+                c.up = simd_normalize(old.up * 0.6 + c.up * 0.4)
+            }
         }
         camera = c
         isFresh = true

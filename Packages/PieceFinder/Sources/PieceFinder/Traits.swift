@@ -62,10 +62,10 @@ extension SearchScene {
             t.values[38 + (isLevel ? 0 : 6) + (e < -2 ? 0 : e < -1 ? 1 : e < 0 ? 2 : e < 0.5 ? 3 : e < 1 ? 4 : 5)] += area
             // A little inside, since pieces are never fitted perfectly.
             if isUnlikeTable, bare[i], v.triangles[k - 3] >= 0, v.triangles[k + 3] >= 0, v.triangles[k - 3 * w] >= 0, v.triangles[k + 3 * w] >= 0 { t.values[50] += area }
-            guard edges.lines[i] > 0.25 else { continue }
+            guard strays[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }
-            if !isKnown { t.values[35 + (edges.lines[i] < 0.5 ? 0 : edges.lines[i] < 0.8 ? 1 : 2)] += millimetre }
+            if !isKnown { t.values[35 + (strays[i] < 0.5 ? 0 : strays[i] < 0.8 ? 1 : 2)] += millimetre * v.weight(ofStray: k) }
         } }
         return t
     }

@@ -46,6 +46,43 @@ import simd
         #expect(turns.contains { $0 > 179 } && turns.contains { $0 > 140 && $0 < 170 }, "\(turns)")
     }
 
+    /// A rod that rolls comes to rest on any of its many sides. Each of them is rare, but they all look the same.
+    @Test func rollingPartsLieInOneWay() throws {
+        let rod = try #require(Shape(title: "Rod", mesh: Toy.rod(radius: 2.4, length: 16))), lying = rod.poses.filter { abs($0.size.x - 16) < 0.2 }
+        #expect(!lying.isEmpty && lying.allSatisfy { $0.alike > 0.9 }, "\(rod.poses.map { ($0.size, $0.chance, $0.alike) })")
+        // The sides of a brick do not.
+        let brick = try #require(Shape(title: "Brick  2 x  4", mesh: Toy.mesh(2, 4, height: 9.6, hasStuds: true)))
+        #expect(brick.poses.allSatisfy { abs($0.alike - $0.chance) < 0.02 }, "\(brick.poses.map { ($0.size, $0.chance, $0.alike) })")
+    }
+
+    /// Lamps leave sharp reflections on round sides, and nobody knows what is printed on a piece. Lines there say little against it.
+    @Test func reflectionsAndPrintsSayLittle() throws {
+        func weights(_ mesh: Mesh, isPrinted: Bool = false) throws -> Set<Float> {
+            let s = try #require(Shape(title: "", mesh: mesh, isPrinted: isPrinted)), p = s.poses[0]
+            let v = try #require(PieceView(s, Placement(turn: p.turn, at: SIMD3(0, 0, p.height)), Overhead(focal: 1400, distance: 320)))
+            return Set(v.triangles.indices.filter { v.triangles[$0] >= 0 }.map(v.weight(ofStray:)))
+        }
+        #expect(try weights(Toy.mesh(2, 4, hasStuds: false)) == [1] && weights(Toy.mesh(2, 4, hasStuds: false), isPrinted: true) == [0])
+        #expect(try weights(Toy.rod(radius: 2.4, length: 16)) == [0.3])
+    }
+
+    /// Whatever nobody can see from above is not even drawn, and that makes no difference.
+    @Test func whatIsHiddenIsLeftOut() throws {
+        for mesh in [Toy.mesh(2, 4, height: 9.6, hasStuds: true), Toy.mesh(1, 2, height: 9.6, hasStuds: true, hasSideStud: true), Toy.rod(radius: 2.4, length: 16)] {
+            let shape = try #require(Shape(title: "", mesh: mesh)), camera = Overhead(focal: 1400, distance: 310)
+            for (k, pose) in shape.poses.enumerated() {
+                #expect(shape.front(k).triangles.count < shape.normals.count)
+                for (at, yaw) in [(SIMD2(0, 0), 0.3), (SIMD2(90, 40), 1.1), (SIMD2(-120, 80), 2.9), (SIMD2(30, -100), 4.4)] as [(SIMD2<Float>, Float)] {
+                    let place = Placement(turn: simd_quatf(angle: yaw, axis: SIMD3(0, 0, 1)) * pose.turn, at: SIMD3(at, pose.height))
+                    let all = try #require(PieceView(shape, place, camera)), some = try #require(PieceView(shape, place, camera, pose: k))
+                    let other = zip(all.triangles, some.triangles).count { ($0 >= 0) != ($1 >= 0) }
+                    #expect(other <= 10, "side \(k) at \(at): \(other) of \(all.triangles.count { $0 >= 0 })")
+                    #expect(all.outline.count == some.outline.count && abs(all.inner.count - some.inner.count) <= all.inner.count / 50 + 1, "side \(k): \(all.inner.count) and \(some.inner.count)")
+                }
+            }
+        }
+    }
+
     @Test func nothingIsNoShape() { #expect(Shape(title: "", mesh: Mesh()) == nil) }
 }
 
@@ -124,6 +161,31 @@ import simd
         let apart = find([]), beside = find([Toy.Piece(part: wide, color: .black, at: side, degrees: turn)])
         #expect(apart?.certainty == .sure, "\(apart.map { ($0.score, $0.chance) } as Any)")
         #expect(beside?.certainty != .sure, "\(beside.map { ($0.score, $0.chance) } as Any)")
+    }
+
+    /// Right beside a black piece there is often a narrow shadow, almost as dark as the piece. It lies apart nevertheless, but not next to something
+    /// as dark that goes on.
+    @Test(arguments: [(1.3, true), (6, false)] as [(Float, Bool)]) func narrowShadowsAreNothingToTouch(width: Float, isApart: Bool) throws {
+        let tiny = Toy.part(62, 1, 1, hasStuds: false, .black), wide = Toy.part(63, 2, 4, hasStuds: false, .black), finder = Toy.finder([tiny, wide])
+        let photo = Toy.painted(Toy.photo([Toy.Piece(part: tiny, color: .black, at: .zero, degrees: 0)], Self.camera), Self.camera) { q in q.x > 4 && q.x < 4 + width && abs(q.y) < 4 ? SIMD3(repeating: 40) : nil }
+        let found = finder.find(62, in: Look(photo, isFlash: true, camera: Self.camera)).first { simd_distance($0.middle, Self.camera.center) < 6 }
+        #expect((found?.certainty == .sure) == isApart, "\(found.map { ($0.score, $0.chance) } as Any)")
+    }
+
+    /// The flash mirrors itself in shiny plastic. What is an edge shows in both lights.
+    @Test func reflectionsShowInOneLight() throws {
+        let tile = Toy.part(64, 4, 4, hasStuds: false, .darkGrey), plain = Toy.photo([Toy.Piece(part: tile, color: .darkGrey, at: .zero, degrees: 0)], Self.camera)
+        let shiny = Toy.painted(plain, Self.camera) { q in abs(q.x - 5) < 0.5 && abs(q.y) < 11 ? SIMD3(repeating: 235) : nil }
+        /// The clearest lines around the reflection, and around the edge of the tile.
+        func lines(_ look: Look) -> (Float, Float) {
+            func most(_ x: ClosedRange<Float>) -> Float {
+                let a = look.scene.overhead(SIMD3(x.lowerBound, 6, 3.2)) + look.scene.center, b = look.scene.overhead(SIMD3(x.upperBound, -6, 3.2)) + look.scene.center
+                return (Int(a.y)...Int(b.y)).flatMap { y in (Int(a.x)...Int(b.x)).map { look.scene.strays[y * look.scene.width + $0] } }.max()!
+            }
+            return (most(3...7), most(14...18))
+        }
+        let alone = lines(Look(shiny, isFlash: true, camera: Self.camera)), both = lines(Look(shiny, isFlash: true, camera: Self.camera, room: Look(plain, isFlash: false, camera: Self.camera)))
+        #expect(alone.0 > 0.5 && both.0 < 0.2 && both.1 > 0.5, "\(alone) and \(both)")
     }
 
     /// Black plastic mirrors the room, and may look much lighter than it is for that. Still it is no grey plastic, and grey is no black.
@@ -252,14 +314,51 @@ import simd
     }
 
     /// From pieces that lie flat follows how high the camera is, whatever it was believed to be.
-    @Test(arguments: [300, 340] as [Float]) func cameraHeight(distance: Float) throws {
+    @Test(arguments: [240, 300, 340, 420] as [Float]) func cameraHeight(distance: Float) throws {
         var many = Self.pieces
         for (k, p) in [SIMD2<Float>(-100, 0), SIMD2(-10, -30), SIMD2(60, 0), SIMD2(105, 65), SIMD2(-60, 20), SIMD2(70, -70), SIMD2(-100, -65)].enumerated() { many.append(Self.piece(k % 2 == 0 ? 10 : 12, p.x, p.y, Float(k) * 47)) }
         let photo = Toy.photo(many, Toy.camera(distance: distance))
-        for known in [nil, Toy.camera(distance: 318)] {
-            let c = try #require(Self.finder.survey(photo, isFlash: true, focal: 1387, known: known))
-            #expect(abs(c.distance / distance - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°")
+        for known in [nil, Toy.camera(distance: 318), Toy.camera(distance: distance * 1.3)] {
+            let c = try #require(Self.finder.survey(photo, isFlash: true, focal: 1387, known: known)?.camera)
+            #expect(abs(c.distance / distance - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°, known \(known?.distance ?? 0)")
         }
+    }
+
+    /// Smooth pieces have no studs to go by, but their real size tells how high the camera is, even if somebody has just moved it.
+    @Test(arguments: [250, 390] as [Float]) func movedCameraIsNoticed(distance: Float) throws {
+        var tiles: [Toy.Piece] = []
+        for k in 0..<12 { tiles.append(Self.piece(k % 3 == 0 ? 17 : 14, Float(k % 4) * 52 - 78, Float(k / 4) * 44 - 44, Float(k) * 41)) }
+        let now = Toy.camera(distance: distance), photo = Toy.photo(tiles, now)
+        #expect(Calibration(TableScene(photo), focal: now.focal)?.isClear != true)
+        for (known, isQuick) in [(nil, false), (Self.camera, false), (Self.camera, true)] as [(TableCamera?, Bool)] {
+            let c = try #require(Self.finder.survey(photo, isFlash: true, focal: now.focal, known: known, isQuick: isQuick)?.camera)
+            #expect(abs(c.distance / distance - 1) < 0.015 && c.tilt < 1.5, "\(c.distance) mm, \(c.tilt)°, known \(known?.distance ?? 0)")
+        }
+        // As long as it stands where it did, a quick check leaves everything as it is.
+        #expect(Self.finder.survey(photo, isFlash: true, focal: now.focal, known: now, isQuick: true)?.camera == now)
+    }
+
+    /// If room light has just told how high the camera is, the photo with flash only has to tell it more exactly. Still, it is not believed blindly.
+    @Test func trustIsChecked() throws {
+        var many = Self.pieces
+        for (k, p) in [SIMD2<Float>(-100, 0), SIMD2(-10, -30), SIMD2(60, 0), SIMD2(105, 65), SIMD2(-60, 20), SIMD2(70, -70), SIMD2(-100, -65)].enumerated() { many.append(Self.piece(k % 2 == 0 ? 10 : 12, p.x, p.y, Float(k) * 47)) }
+        let photo = Toy.photo(many, Toy.camera(distance: 300))
+        for believed in [304, 296, 360, 250] as [Float] {
+            let s = try #require(Self.finder.survey(photo, isFlash: true, focal: 1387, known: Toy.camera(distance: believed), isTrusted: true, expected: Set(10...17)))
+            #expect(abs(s.camera.distance / 300 - 1) < 0.012 && s.camera.tilt < 1, "\(s.camera.distance) mm, \(s.camera.tilt)°, believed \(believed)")
+        }
+    }
+
+    /// Coins and buttons are no bricks, whatever their size.
+    @Test func otherThingsTellNoHeight() {
+        var photo = Toy.photo([], Self.camera)
+        for (k, r) in [31, 44, 58, 37, 66, 51].enumerated() {
+            let c = SIMD2(200 + k % 3 * 400, 250 + k / 3 * 400)
+            for y in -r...r { for x in -2 * r...2 * r where 4 * y * y + x * x < 4 * r * r { photo.pixels[(c.y + y) * photo.width + c.x + x] = SIMD4(70, 72, 74, 255) } }
+        }
+        #expect(Self.finder.survey(photo, isFlash: true) == nil)
+        #expect(Self.finder.survey(photo, isFlash: true, focal: Self.camera.focal, known: Self.camera) == Survey(camera: Self.camera, isSure: false))
+        #expect(!photo.isBare && Toy.photo([], Self.camera).isBare)
     }
 
     /// Black bricks hardly show their studs, but have reflections all over. Some of those lie like studs by chance, which must not make the camera jump.
@@ -270,7 +369,7 @@ import simd
         let right = Self.camera.distance, focal = Self.camera.focal, photo = Toy.ringed(Toy.photo(tiles, Self.camera), at: circles, radius: 16)
         let studs = try #require(Calibration(TableScene(photo), focal: focal)), wrong = studs.camera.distance
         #expect(abs(wrong / right - 1) > 0.1 && !studs.isClear, "\(wrong) mm, \(studs.clarity)")
-        let c = try #require(Self.finder.survey(photo, isFlash: true, focal: focal, known: Self.camera))
+        let c = try #require(Self.finder.survey(photo, isFlash: true, focal: focal, known: Self.camera)?.camera)
         #expect(abs(c.distance / right - 1) < 0.012 && c.tilt < 1, "\(c.distance) mm, \(c.tilt)°")
     }
 }

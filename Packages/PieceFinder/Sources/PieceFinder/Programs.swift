@@ -94,6 +94,14 @@ enum Programs {
 
     // MARK: The plain table
 
+    // Lines that another picture shows as well, within two pixels. They may be a little fainter there.
+    kernel void common(device const float* own [[buffer(0)]], device const float* other [[buffer(1)]], device float* out [[buffer(2)]], constant uint2& size [[buffer(3)]], uint2 g [[thread_position_in_grid]]) {
+        uint i = g.y * size.x + g.x;
+        float most = 0;
+        for (uint y = max(g.y, 2u) - 2; own[i] > 0 && y < min(g.y + 3, size.y); y++) for (uint x = max(g.x, 2u) - 2; x < min(g.x + 3, size.x); x++) most = max(most, other[y * size.x + x]);
+        out[i] = min(own[i], 1.5f * most);
+    }
+
     kernel void bare(device const half4* colors [[buffer(0)]], device uchar* out [[buffer(1)]], constant uint2& size [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
         uint i = g.y * size.x + g.x;
         float3 q = float3(colors[i].xyz);

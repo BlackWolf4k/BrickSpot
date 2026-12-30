@@ -41,6 +41,20 @@ enum Toy {
         return m
     }
 
+    /// A smooth round rod, in millimetres. Only its ends have edges.
+    static func rod(radius: Float, length: Float) -> Mesh {
+        var m = Mesh()
+        let ring = (0..<16).map { radius * SIMD2(cos(Float($0) * .pi / 8), sin(Float($0) * .pi / 8)) }
+        func add(_ corners: [SIMD3<Float>]) { m.corners += corners; m.colors.append(16); m.roles.append(.body) }
+        for (k, a) in ring.enumerated() {
+            let b = ring[(k + 1) % ring.count], low = [SIMD3(0, a.x, a.y), SIMD3(0, b.x, b.y)], high = low.map { $0 + SIMD3(length, 0, 0) }
+            add([low[0], low[1], high[1]]); add([low[0], high[1], high[0]])
+            add([.zero, low[1], low[0]]); add([SIMD3(length, 0, 0), high[0], high[1]])
+            m.edges += low + high
+        }
+        return m
+    }
+
     /// Colours as in the real set: LDraw's number, and what the camera makes of it in the light of the flash.
     enum Color: Int { case darkGrey = 72, tan = 19, darkTan = 28, black = 0, clearOrange = 182
         var look: SIMD3<Float> {
@@ -87,6 +101,17 @@ enum Toy {
             let low = simd_max(c - radius - 2, .zero), high = simd_min(c + radius + 2, SIMD2(Float(p.width), Float(p.height)) - 1)
             for y in Int(low.y)...Int(high.y) { for x in Int(low.x)...Int(high.x) where abs(simd_distance(SIMD2(Float(x), Float(y)), c) - radius) < 1 { p.pixels[y * p.width + x] = SIMD4(90, 90, 90, 255) } }
         }
+        return p
+    }
+
+    /// The same photo with something else to see wherever `place` says so, in millimetres from the point below the camera, y away from the viewer.
+    static func painted(_ p: Photo, _ camera: TableCamera, _ paint: (SIMD2<Float>) -> SIMD3<Float>?) -> Photo {
+        var p = p
+        for y in 0..<p.height { for x in 0..<p.width {
+            let q = (SIMD2(Float(x), Float(y)) + 0.5 - camera.center) * (camera.distance / camera.focal)
+            guard let c = paint(SIMD2(q.x, -q.y)) else { continue }
+            p.pixels[y * p.width + x] = SIMD4(UInt8(clamping: Int(c.x)), UInt8(clamping: Int(c.y)), UInt8(clamping: Int(c.z)), 255)
+        } }
         return p
     }
 

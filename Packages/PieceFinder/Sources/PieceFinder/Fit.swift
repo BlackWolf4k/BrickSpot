@@ -65,19 +65,25 @@ extension SearchScene {
             let lean = size > 1e-5 ? simd_quatf(angle: size, axis: SIMD3(tilt.x, tilt.y, 0) / size) : simd_quatf(angle: 0, axis: SIMD3(0, 0, 1))
             return Placement(turn: lean * turn, at: SIMD3(place.x, place.y, pose.height + rise))
         }
-        /// Moves the piece in x and y and turns it; when free, also lifts and tilts it. Each time, its lines may be so many pixels off.
+        /// Moves the piece in x and y and turns it; when free, also lifts and tilts it, unless that turns out to change next to nothing. Each time,
+        /// its lines may be so many pixels off.
         func adjust(_ v: PieceView, reaches: [Int], free isFree: Bool) -> Bool {
             var points = v.outline, weights = [Float](repeating: 1, count: points.count)
             for p in v.inner where p.strength > 0.3 { points.append(p); weights.append(0.35 * p.strength) }
+            let drawn = points
             // Move the drawn points along with the piece instead of drawing it anew each time, which takes much longer.
             var spots = points.map { overhead.place($0.at, height: $0.height) }
-            for reach in reaches {
+            /// How many pixels the lines have moved on average.
+            func shift() -> Float { drawn.indices.reduce(0) { $0 + abs(simd_dot(overhead(spots[$1]) - drawn[$1].at, drawn[$1].normal)) } / Float(max(1, drawn.count)) }
+            for (round, reach) in reaches.enumerated() {
                 let middle = SIMD3(place.x, place.y, pose.height + rise)
                 var a = [Float](repeating: 0, count: 36), b = [Float](repeating: 0, count: 6)
-                for (k, p) in points.enumerated() {
-                    let s = spots[k], q = overhead(s), m = line(near: q + center, p.normal, reach: reach)
+                // To come near, every other point will do.
+                let step = points.count > 100 && round < reaches.count - 2 ? 2 : 1
+                for k in stride(from: round % step, to: points.count, by: step) {
+                    let p = points[k], s = spots[k], q = overhead(s), m = line(near: q + center, p.normal, reach: reach)
                     guard m.clarity > 0 else { continue }
-                    let near = m.distance / (Float(reach) + 1), weight = weights[k] * m.clarity * max(0, 1 - near * near)
+                    let near = m.distance / (Float(reach) + 1), weight = weights[k] * m.clarity * max(0, 1 - near * near) * Float(step)
                     let zoom = overhead.focal / (overhead.distance - s.z), r = s - middle
                     // How the point moves along its normal for a small change of each kind.
                     func along(_ d: SIMD3<Float>) -> Float { simd_dot(p.normal, SIMD2(d.x, -d.y) * zoom + q / (overhead.distance - s.z) * d.z) }
@@ -94,14 +100,15 @@ extension SearchScene {
                 // Counter-clockwise on the table; y points down in the picture.
                 let c = cos(d[5]), n = sin(d[5])
                 for k in points.indices { let o = points[k].normal; points[k].normal = SIMD2(o.x * c + o.y * n, o.y * c - o.x * n) }
+                if isFree, round == 1, shift() < 0.3 { return false }
             }
-            return true
+            return !isFree || shift() > 0.5
         }
         // Lying flat on the table, as most pieces do.
-        guard let start = PieceView(shape, placement(), overhead, margin: 4), adjust(start, reaches: [7, 7, 5, 5, 3, 3], free: false) else { return nil }
-        guard let view = PieceView(shape, placement(), overhead, margin: 6) else { return nil }
+        guard let start = PieceView(shape, placement(), overhead, margin: 4, pose: guess.pose), adjust(start, reaches: [7, 7, 5, 5, 3, 3], free: false) else { return nil }
+        guard let view = PieceView(shape, placement(), overhead, margin: 6, pose: guess.pose) else { return nil }
         let flat = Fit(pose: guess.pose, placement: placement(), tilt: .zero, rise: 0, view: view, marks: marks(view, evidence))
-        guard flat.marks.outline < 0.9, flat.marks.share > 0.05 else { return flat }
+        guard flat.marks.outline < 0.9, flat.marks.share > Self.least(shape) else { return flat }
         // Otherwise it may lean on another piece.
         guard adjust(view, reaches: [5, 5, 4, 4, 3, 3], free: true) else { return flat }
         // Nothing can sink into the table.
@@ -126,6 +133,9 @@ extension SearchScene {
         for k in (0..<6).reversed() { var s = b[k]; for j in (k + 1)..<6 { s -= a[k * 6 + j] * b[j] }; b[k] = s / a[k * 6 + k] }
         return b.allSatisfy(\.isFinite) ? b : nil
     }
+
+    /// The share of what a piece could reach below which nothing speaks for it.
+    private static func least(_ shape: Shape) -> Float { shape.isClear ? 0.1 : 0.15 }
 
     /// Weighs everything the photo says about the piece being exactly there.
     func marks(_ v: PieceView, _ evidence: Evidence) -> Fit.Marks {
@@ -152,10 +162,10 @@ extension SearchScene {
             guard q.x >= 0, q.y >= 0, Int(q.x) < width, Int(q.y) < height else { continue }
             area += 1
             color += max(-2.5, min(1, evidence[i]))
-            guard edges.lines[i] > 0.25 else { continue }
+            guard strays[i] > 0.25 else { continue }
             var isKnown = false
             search: for b in -3...3 { for a in -3...3 where v.marks[(y + b) * w + x + a] != 0 { isKnown = true; break search } }
-            if !isKnown { stray += edges.lines[i] }
+            if !isKnown { stray += strays[i] * v.weight(ofStray: y * w + x) }
         } }
         m.color = color / Float(max(1, area))
         m.stray = stray / Float(max(1, v.outline.count))
@@ -167,12 +177,12 @@ extension SearchScene {
 
     /// Lays the piece over the places where it may be, as exactly as it can, those with the most in common with the photo first; if `cells` of a
     /// `Glance` are given, only around those. There are several fits for most places, and the first of them is not always the right one.
-    func search(_ shape: Shape, evidence: Evidence, near cells: [Bool]? = nil) -> [Fit] {
+    func search(_ shape: Shape, evidence: Evidence, near cells: [Bool]? = nil, tries most: Int = .max) -> [Fit] {
         let tiles = cells.map { tiles(touching: $0, shape) }
-        // Fewer tries are enough for large pieces, which do not hide among others.
-        let guesses = scan(shape, colors: evidence.map, tiles: tiles, limit: min(shape.radius < 30 ? 240 : shape.radius < 45 ? 150 : 70, (tiles?.count ?? .max / 6) * 6))
+        // Fewer tries are enough for large pieces, which do not hide among others. Small ones look like many things at first sight, and are quick to lay.
+        let guesses = scan(shape, colors: evidence.map, tiles: tiles, limit: min(most, shape.radius < 14 ? 480 : shape.radius < 30 ? 240 : shape.radius < 45 ? 150 : 70, (tiles?.count ?? .max / 6) * 6))
         let fits = Parallel.map(guesses.count) { fit(shape, guesses[$0], evidence: evidence) }.compactMap { $0 }
-        return fits.filter { $0.marks.share > (shape.isClear ? 0.1 : 0.15) }.sorted { $0.marks.total > $1.marks.total }
+        return fits.filter { $0.marks.share > Self.least(shape) }.sorted { $0.marks.total > $1.marks.total }
     }
 }
 

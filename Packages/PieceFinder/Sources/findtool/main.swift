@@ -228,7 +228,7 @@ case "reports":
         let file = "\(folder)/\(name)", hasFlash = !args.contains("-room") && read(file + "_flash.jpg") != nil, best = file + (hasFlash ? ":flash" : ":room"), p = sample(best), size = SIMD2(Float(p.width), Float(p.height))
         let then = TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: size / 2, up: simd_normalize(SIMD3(c[1], c[2], c[3])), distance: c[0])
         // It has learned to measure better since.
-        let camera = kit.finder.survey(p, isFlash: hasFlash, known: then) ?? then
+        let camera = kit.finder.survey(p, isFlash: hasFlash, known: then)?.camera ?? then
         print(String(format: "%@ camera %.1f mm (%.4f %.4f), at the time %.1f mm (%.4f %.4f)", name, camera.distance, camera.up.x, camera.up.y, then.distance, then.up.x, then.up.y))
         return Table(look: look(best, camera, kit.finder), size: size)
     }
@@ -271,7 +271,7 @@ case "judge":
         guard let table = KnownTable(path) else { print("\(name): nothing is known about it"); continue }
         let hasFlash = read(path + "_flash.jpg") != nil, lights = args.contains("-room") || !hasFlash ? ["room"] : ["room", "flash"], frame = sample(path + ":room"), size = SIMD2(Float(frame.width), Float(frame.height))
         // What the app has kept is judged as the app saw it.
-        guard let camera = table.position(for: frame) ?? finder.survey(sample(path + (hasFlash ? ":flash" : ":room")), isFlash: hasFlash) else { print("\(name): no studs"); continue }
+        guard let camera = table.position(for: frame) ?? finder.survey(sample(path + (hasFlash ? ":flash" : ":room")), isFlash: hasFlash)?.camera else { print("\(name): no studs"); continue }
         let looks = Dictionary(uniqueKeysWithValues: lights.map { ($0, look("\(path):\($0)", camera, finder)) }), places = table.pieces
         let there = (places + table.wrong).reduce(into: table.reviewed ?? []) { $0.formUnion($1.elements) }, known = kit.numbers.indices.filter { finder.parts[$0].isKnown }
         // Where everything is known, so are the parts that do not lie there. If the bag is known, only its parts are asked for, as in the app.
@@ -340,7 +340,7 @@ case "all":
     let kit = Kit(library), finder = kit.finder
     for name in args[3...] {
         let isFlash = name.hasSuffix("flash"), start = Date()
-        guard let camera = finder.survey(sample(name), isFlash: isFlash) else { print("\(name): no studs"); continue }
+        guard let camera = finder.survey(sample(name), isFlash: isFlash)?.camera else { print("\(name): no studs"); continue }
         let l = look(name, camera, finder)
         var kinds = 0, lights: [(part: Int, find: Finder.Find)] = []
         for p in finder.parts where p.isKnown {
@@ -387,7 +387,7 @@ case "tones":
     let kit = Kit(library), finder = kit.finder
     for name in args[3...] {
         let folder = "../../Samples/" + name
-        guard let camera = finder.survey(sample(folder + ":flash"), isFlash: true) else { continue }
+        guard let camera = finder.survey(sample(folder + ":flash"), isFlash: true)?.camera else { continue }
         let flash = Look(sample(folder + ":flash"), isFlash: true, camera: camera), room = look(folder + ":room", camera, finder)
         for line in ((try? String(contentsOfFile: folder + "_pieces.txt", encoding: .utf8)) ?? "").split(separator: "\n") {
             let w = line.split(separator: " ").map(String.init), at = SIMD2(Float(w[0])!, Float(w[1])!), n = String(w[2].split(separator: ",")[0])
@@ -403,7 +403,7 @@ case "tones":
 case "everything":
     // For labelling: "PIECE x y | element score, … | outline".
     let kit = Kit(library), p = sample(args[3]), isFlash = args[3].hasSuffix("flash")
-    guard let camera = kit.finder.survey(p, isFlash: isFlash) else { print("no studs"); exit(1) }
+    guard let camera = kit.finder.survey(p, isFlash: isFlash)?.camera else { print("no studs"); exit(1) }
     for (f, o) in kit.finder.everything(in: look(args[3], camera, kit.finder)) {
         print("PIECE", Int(f.middle.x), Int(f.middle.y), "|", o.prefix(8).map { "\(kit.numbers[$0.id]) \(String(format: "%.1f", $0.score))" }.joined(separator: ","), "|", f.outline.map { "\(Int($0.x)),\(Int($0.y))" }.joined(separator: " "))
     }
@@ -421,7 +421,7 @@ case "lessons":
         let photo = sample(name), size = SIMD2(Float(photo.width), Float(photo.height))
         let then = t.position(for: photo)
         // The flash shows best how the camera stands.
-        guard let camera = (then == nil && !isFlash ? finder.survey(sample(start + ":flash"), isFlash: true) : finder.survey(photo, isFlash: isFlash, known: then)) ?? then else { print("cannot tell how the camera stands"); exit(1) }
+        guard let camera = (then == nil && !isFlash ? finder.survey(sample(start + ":flash"), isFlash: true)?.camera : finder.survey(photo, isFlash: isFlash, known: then)?.camera) ?? then else { print("cannot tell how the camera stands"); exit(1) }
         let look = look(name, camera, finder), there = Set(t.pieces.flatMap(\.elements)), rest = kit.numbers.filter { !there.contains($0) }
         // Where everything is known, parts that are not there teach something as well.
         let wanted = t.reviewed.map { r in kit.numbers.filter { n in there.contains(n) || r.contains(n) || t.wrong.contains { $0.elements.contains(n) } } } ?? kit.numbers.filter(there.contains) + stride(from: 0, to: rest.count, by: 3).map { rest[$0] }
@@ -450,13 +450,13 @@ case "places", "why", "lay", "pace", "locate", "whatis", "survey", "reasons":
         values.count == 3 ? TableCamera(focal: TableCamera.focal(width: p.width, height: p.height), center: SIMD2(Float(p.width), Float(p.height)) / 2, up: simd_normalize(SIMD3(values[1], values[2], -1)), distance: values[0]) : nil
     }
     func camera(_ p: Photo, _ isFlash: Bool) -> TableCamera {
-        guard let c = given(p) ?? finder.survey(p, isFlash: isFlash) else { print("cannot tell how the camera stands"); exit(1) }
+        guard let c = given(p) ?? finder.survey(p, isFlash: isFlash)?.camera else { print("cannot tell how the camera stands"); exit(1) }
         return c
     }
     if args[2] == "survey" {
         for f in args[3...] {
             let p = sample(f), start = Date(), c = finder.survey(p, isFlash: f.hasSuffix("flash"), known: given(p), expected: expected(kit))
-            print(f.split(separator: "/").last!, c.map { String(format: "%.1f mm above the table, tilt %.2f° (%.4f %.4f)", $0.distance, $0.tilt, $0.up.x, $0.up.y) } ?? "unknown", String(format: "%.2f s", Date().timeIntervalSince(start)))
+            print(f.split(separator: "/").last!, c.map { String(format: "%.1f mm above the table, tilt %.2f° (%.4f %.4f)", $0.camera.distance, $0.camera.tilt, $0.camera.up.x, $0.camera.up.y) + ($0.isSure ? "" : ", not sure") } ?? "unknown", String(format: "%.2f s", Date().timeIntervalSince(start)))
         }
         exit(0)
     }

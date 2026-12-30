@@ -48,6 +48,18 @@ public struct Glance: Sendable, Equatable {
         return d.map { abs($0 - shift) > 0.16 }
     }
 
+    /// Whether most of what there was to be seen has left its place, as when the camera is moved, even if only a few pieces lie there.
+    public func hasMoved(since other: Glance) -> Bool {
+        let w = Self.columns, h = Self.rows, changes = changes(since: other)
+        let there = changes.indices.filter { i in
+            // Darker than the table around it.
+            var most = -Float.infinity
+            for y in max(0, i / w - 6)...min(h - 1, i / w + 6) { for x in max(0, i % w - 6)...min(w - 1, i % w + 6) { most = max(most, other.tones[y * w + x]) } }
+            return other.tones[i] < most - 0.3
+        }
+        return there.count > 5 && there.count { changes[$0] } * 5 > there.count * 3
+    }
+
     /// The cells whose middle lies within an outline given in the unit square; if it is smaller than a cell, the one below its middle.
     fileprivate static func cells(within outline: [SIMD2<Float>]) -> [Int] {
         var out: [Int] = []

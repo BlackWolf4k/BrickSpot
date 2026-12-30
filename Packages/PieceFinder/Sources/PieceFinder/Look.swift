@@ -3,7 +3,7 @@ import simd
 
 /// One look at the table, ready to be searched.
 public struct Look: Sendable {
-    public let scene: SearchScene
+    public private(set) var scene: SearchScene
     let source: Plastic.Light
     /// How the light falls on the table, which changes the look of all colours.
     public let light: TableLight
@@ -27,7 +27,8 @@ public struct Look: Sendable {
         scene = SearchScene(photo, camera: camera)
         source = isFlash ? .flash : .room
         self.light = light
-        if isFlash, let room, room.source == .room, room.scene.camera == camera, room.scene.width == scene.width, room.scene.height == scene.height {
+        if isFlash, var room, room.source == .room, room.scene.camera == camera, room.scene.width == scene.width, room.scene.height == scene.height {
+            room.scene.compare(with: scene); scene.compare(with: room.scene)
             second = (room.scene.table.kinds, room.light); partner = Partner(room)
         } else { second = nil; partner = nil }
     }

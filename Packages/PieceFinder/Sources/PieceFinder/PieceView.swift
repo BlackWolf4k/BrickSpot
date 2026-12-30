@@ -46,6 +46,7 @@ struct PieceView: Sendable {
     let corner: SIMD2<Float>
     /// Number of the triangle at each pixel, -1 for none.
     let triangles: [Int32]
+    private let isPrinted: Bool, isRounded: [Bool]
     /// 1 on the outline, 2 on other lines, 3 on those that shine through clear plastic, otherwise 0.
     private(set) var marks: [UInt8]
     private(set) var outline: [Point] = []
@@ -53,19 +54,26 @@ struct PieceView: Sendable {
     /// Lines further down that shine through clear plastic.
     private(set) var through: [Point] = []
 
-    init?(_ shape: Shape, _ placement: Placement, _ camera: Overhead, margin: Int = 3) {
+    /// How much a line in the photo at some pixel of the piece speaks against it, if the piece has none there. On a rounded surface it is mostly the
+    /// reflection of a lamp, and what is printed on a piece is not known.
+    @inline(__always) func weight(ofStray k: Int) -> Float { isPrinted ? 0 : isRounded[Int(triangles[k])] ? 0.3 : 1 }
+
+    /// If the piece lies on its side `pose` as it should, only what can be seen of it then has to be drawn.
+    init?(_ shape: Shape, _ placement: Placement, _ camera: Overhead, margin: Int = 3, pose: Int? = nil) {
         let m = simd_float3x3(placement.turn), at = placement.at, f = camera.focal, d = camera.distance
         // x and y in pixels, z is how near it is in millimetres; close enough to straight for a small piece.
         func project(_ p: SIMD3<Float>) -> SIMD3<Float> { let q = m * p + at, k = f / (d - q.z); return SIMD3(q.x * k, -q.y * k, q.z) }
-        var points = shape.corners.map(project), low = SIMD2<Float>(repeating: .infinity), high = -low
+        let front = pose.map(shape.front)
+        var points = (front?.corners ?? shape.corners).map(project), low = SIMD2<Float>(repeating: .infinity), high = -low
         for p in points { low = simd_min(low, SIMD2(p.x, p.y)); high = simd_max(high, SIMD2(p.x, p.y)) }
         low = low.rounded(.down) - Float(margin); high = high.rounded(.up) + Float(margin)
         let w = Int(high.x - low.x), h = Int(high.y - low.y)
         guard w > 2 * margin, h > 2 * margin, w < 2400, h < 2400 else { return nil }
         width = w; height = h; corner = low
+        isPrinted = shape.isPrinted; isRounded = shape.isRounded
         for i in points.indices { points[i].x -= low.x; points[i].y -= low.y }
         var raster = Raster(width: w, height: h)
-        raster.draw(points)
+        raster.draw(points, numbers: front?.triangles)
         triangles = raster.triangle
         let near = raster.nearness, eye = SIMD3<Float>(0, 0, d) - at
         marks = [UInt8](repeating: 0, count: w * h)
@@ -113,7 +121,7 @@ struct PieceView: Sendable {
         }
         // The sharp edges, as far as nothing is in front of them, or only clear plastic.
         var hidden: [Point] = []
-        for k in 0..<(shape.edges.count / 2) {
+        for k in front?.edges ?? Array(0..<(shape.edges.count / 2)) {
             var a = project(shape.edges[2 * k]), b = project(shape.edges[2 * k + 1])
             a.x -= low.x; a.y -= low.y; b.x -= low.x; b.y -= low.y
             let e = SIMD2(b.x - a.x, b.y - a.y), length = simd_length(e)

@@ -77,8 +77,8 @@ public struct Raster: Sendable {
         nearness = [Float](repeating: -.infinity, count: width * height)
     }
 
-    /// Three corners per triangle: x and y in pixels, z the nearness.
-    public mutating func draw(_ corners: [SIMD3<Float>]) {
+    /// Three corners per triangle: x and y in pixels, z the nearness. The triangles are numbered in turn, unless they have `numbers` of their own.
+    public mutating func draw(_ corners: [SIMD3<Float>], numbers: [Int32]? = nil) {
         let w = width, h = height
         triangle.withUnsafeMutableBufferPointer { front in nearness.withUnsafeMutableBufferPointer { near in corners.withUnsafeBufferPointer { p in
             for t in 0..<(p.count / 3) {
@@ -86,6 +86,7 @@ public struct Raster: Sendable {
                 let x0 = max(0, Int((min(a.x, b.x, c.x) - 0.5).rounded(.up))), x1 = min(w - 1, Int((max(a.x, b.x, c.x) - 0.5).rounded(.down)))
                 let y0 = max(0, Int((min(a.y, b.y, c.y) - 0.5).rounded(.up))), y1 = min(h - 1, Int((max(a.y, b.y, c.y) - 0.5).rounded(.down)))
                 guard x0 <= x1, y0 <= y1 else { continue }
+                let number = numbers?[t] ?? Int32(t)
                 let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
                 guard abs(area) > 1e-9 else { continue }
                 // Weights of b and c change by the same amount from pixel to pixel.
@@ -95,7 +96,7 @@ public struct Raster: Sendable {
                     let py = Float(y) + 0.5 - a.y, px = Float(x0) + 0.5 - a.x
                     var u = ux * px + uy * py, v = vx * px + vy * py, z = a.z + u * (b.z - a.z) + v * (c.z - a.z), i = y * w + x0
                     for _ in x0...x1 {
-                        if u >= -slack, v >= -slack, u + v <= 1 + slack, z > near[i] { near[i] = z; front[i] = Int32(t) }
+                        if u >= -slack, v >= -slack, u + v <= 1 + slack, z > near[i] { near[i] = z; front[i] = number }
                         u += ux; v += vx; z += zx; i += 1
                     }
                 }

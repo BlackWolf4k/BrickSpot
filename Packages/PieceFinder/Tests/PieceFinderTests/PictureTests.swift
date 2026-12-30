@@ -49,6 +49,21 @@ import simd
         #expect(!Glance(picture()).changes(since: Glance(picture())).isAllOver)
     }
 
+    /// A few bricks on a large table do not fill much of the picture, but all of them move at once.
+    @Test func movedCameraIsNoticedByFewPieces() {
+        func table(_ pieces: [(Int, Int)], movedBy m: Int = 0) -> Glance {
+            var p = Photo(width: 640, height: 480, pixels: .init(repeating: SIMD4(210, 210, 210, 255), count: 640 * 480))
+            for (x, y) in pieces { paint(&p, (x + m)..<(x + m + 40), y..<(y + 22), 60) }
+            return Glance(p)
+        }
+        let pieces = [(100, 100), (240, 130), (180, 260), (330, 210), (400, 330)], before = table(pieces)
+        #expect(table(pieces, movedBy: 30).changes(since: before).share() < 0.06 && table(pieces, movedBy: 30).hasMoved(since: before))
+        #expect(!table(pieces).hasMoved(since: before))
+        // One was taken, or one more was put there.
+        #expect(!table(Array(pieces.dropLast())).hasMoved(since: before))
+        #expect(!before.hasMoved(since: table(Array(pieces.dropLast()))))
+    }
+
     @Test func pausedCameraIsBlurred() {
         #expect(!picture().isBlurred)
         let soft = (0..<(640 * 480)).map { k -> SIMD4<UInt8> in let v = UInt8(130 + 70 * sin(Float(k % 640) / 60) * cos(Float(k / 640) / 60)); return SIMD4(v, v, v, 255) }

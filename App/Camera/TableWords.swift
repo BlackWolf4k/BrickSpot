@@ -109,10 +109,11 @@ extension Spotter {
     /// What keeps the table from being searched, or delays it.
     private var problem: StatusWords? {
         switch phase {
-        case .measuring: return .busy("Working out where the camera stands. This is only needed once.")
+        case .measuring: return .busy("Measuring how high the camera is…")
         case .dark: return .plain("eye.slash", "Too dark to see anything. Is the lens covered?")
         case .paused: return .plain("pause.circle", "The iPhone has paused its camera, so the picture stands still. Tap Resume on the iPhone, or lock it again.")
         case .empty: return .plain("questionmark.square.dashed", "No bricks in sight. Spread some on a white surface, with the camera about 30 cm above it and pointing straight down.")
+        case .lost: return .plain("ruler", "BrickSpot can't tell yet how high the camera is. Spread the bricks a little, so that some of them lie on their own.")
         case .blind:
             #if os(macOS)
             return .plain("shippingbox", "The part library is missing. A fresh copy of BrickSpot brings it back.")

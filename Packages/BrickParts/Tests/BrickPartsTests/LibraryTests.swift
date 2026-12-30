@@ -40,9 +40,10 @@ import simd
         defer { toy.remove() }
         let library = try #require(PartLibrary(folder: toy.folder))
         let plain = try #require(library.element("302421"))
-        #expect(plain.file == "3024" && plain.color == 72)
+        #expect(plain.file == "3024" && plain.color == 72 && !plain.isPrinted)
         // A print does not change the shape, and neither does a newer design number.
-        #expect(library.element("302422")?.file == "3024")
+        let printed = try #require(library.element("302422"))
+        #expect(printed.file == "3024" && printed.isPrinted)
         #expect(library.element("302423")?.file == "30008")
         #expect(library.element("302424") == nil && library.element("1") == nil)
         #expect(library.name(of: "30008") == "plate 1 × 1 with stripe")
